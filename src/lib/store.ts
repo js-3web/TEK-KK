@@ -17,11 +17,13 @@ import { TABLES, type TableName, type Tables } from './types'
 type Row = { id: string } & Record<string, unknown>
 export interface Op {
   seq?: number
-  type: 'insert' | 'update' | 'delete' | 'upload'
+  type: 'insert' | 'update' | 'delete' | 'upload' | 'saveMany' | 'deleteMany'
   table?: TableName | 'file_texts'
   rowId: string
   data?: Record<string, unknown>
   path?: string
+  rows?: Row[]
+  ids?: string[]
   error?: string
 }
 export interface SyncState { phase: 'start' | 'ok' | 'saving' | 'offline'; live: boolean; pending: number; failed: Op[]; lastSync: number | null; loaded: boolean }
@@ -59,7 +61,7 @@ function withPending(table: TableName, row: Row): Row {
   for (const o of outbox) if (o.table === table && o.rowId === row.id && o.type === 'update' && !o.error) r = { ...r, ...o.data }
   return r
 }
-const isDeletedLocally = (table: TableName, id: string) => outbox.some((o) => o.table === table && o.rowId === id && o.type === 'delete' && !o.error)
+const isDeletedLocally = (table: TableName, id: string) => outbox.some((o) => o.table === table && !o.error && ((o.type === 'delete' && o.rowId === id) || (o.type === 'deleteMany' && o.ids!.includes(id))))
 
 async function fetchTable(table: TableName) {
   const rows: Row[] = []
@@ -75,6 +77,7 @@ async function fetchTable(table: TableName) {
   const next = new Map<string, Row>()
   for (const r of rows) if (!isDeletedLocally(table, r.id)) next.set(r.id, withPending(table, r))
   for (const o of outbox) if (o.table === table && o.type === 'insert' && !o.error && !next.has(o.rowId)) next.set(o.rowId, data[table].get(o.rowId) ?? ({ ...o.data, id: o.rowId } as Row))
+  for (const o of outbox) if (o.table === table && o.type === 'saveMany' && !o.error) for (const r of o.rows!) next.set(r.id, { ...next.get(r.id), ...r })
   data[table] = next
   changed(table)
 }
@@ -121,6 +124,16 @@ async function send(op: Op) {
     return
   }
   const table = op.table!
+  if (op.type === 'saveMany') {
+    const { error } = await supabase.from(table).upsert(op.rows!, { onConflict: 'id', defaultToNull: false })
+    if (error) throw error
+    return
+  }
+  if (op.type === 'deleteMany') {
+    const { error } = await supabase.from(table).delete().in('id', op.ids!)
+    if (error) throw error
+    return
+  }
   if (op.type === 'insert') {
     const { data: row, error } = await supabase.from(table).insert({ ...op.data, id: op.rowId }).select().maybeSingle()
     if (error) {
@@ -222,6 +235,18 @@ export function remove(table: TableName, id: string) {
   data[table].delete(id)
   changed(table)
   void enqueue({ type: 'delete', table, rowId: id })
+}
+/** Zapis wielu wierszy naraz (import). Paczki po 200, żeby jedno żądanie nie było za duże. */
+export function saveMany<T extends TableName>(table: T, rows: (Partial<Tables[T]> & { id: string })[]) {
+  const now = new Date().toISOString()
+  for (const r of rows) data[table].set(r.id, { created_at: now, updated_at: now, ...defaults(table), ...data[table].get(r.id), ...r } as Row)
+  changed(table)
+  for (let i = 0; i < rows.length; i += 200) void enqueue({ type: 'saveMany', table, rowId: '', rows: rows.slice(i, i + 200) as Row[] })
+}
+export function removeMany(table: TableName, ids: string[]) {
+  for (const id of ids) data[table].delete(id)
+  changed(table)
+  for (let i = 0; i < ids.length; i += 100) void enqueue({ type: 'deleteMany', table, rowId: '', ids: ids.slice(i, i + 100) })
 }
 export async function queueUpload(path: string, blob: Blob) {
   await idb.put('blobs', blob, path)

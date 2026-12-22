@@ -895,6 +895,9 @@ create function public.password_changed() returns void language sql security def
   update public.profiles set must_change_password = false where id = auth.uid()
 $$;
 
+-- 1400000 zapisane jako 1 400 000
+create function private.zl(n numeric) returns text language sql immutable set search_path = '' as $$ select replace(to_char(round(n),'FM999,999,999,990'), ',', ' ') $$;
+
 -- Alerty liczone na serwerze z aktualnych danych. „security invoker” =
 -- każdy dostaje tylko alerty z danych, które i tak może zobaczyć.
 create function public.project_alerts(p uuid)
@@ -975,21 +978,21 @@ raw as (
   from public.contracts k cross join cfg c where k.project_id = p and k.status = 'podpisana' and k.end_date < c.today and k.kind <> 'aneks'
   union all
   select 'budzet:' || k.id, 'zakres', 3, 'Umowa przekracza budżet zakresu: ' || coalesce(nullif(k.number,''), k.subject),
-    'Wartość ' || round(k.value_net) || ' zł netto, budżet ' || round(b.budget) || ' zł', null, 'umowy','contracts', k.id
+    'Wartość ' || private.zl(k.value_net) || ' zł netto, budżet ' || private.zl(b.budget) || ' zł', null, 'umowy','contracts', k.id
   from public.contracts k join (select s.contract_id, sum(sc2.budget_net) budget from public.scope_items s join public.scope_costs sc2 on sc2.id = s.id where s.project_id = p group by 1) b on b.contract_id = k.id
   cross join cfg where k.project_id = p and k.direction = 'koszt' and b.budget > 0 and k.value_net > b.budget
   union all
   select 'brak_faktury:' || pp.id, 'faktura', case when k.direction = 'przychod' then case when pp.planned_date < c.today - 14 then 4 else 3 end else 2 end,
     (case when k.direction = 'przychod' then 'Nie wystawiono faktury: ' else 'Nie wpłynęła faktura: ' end) || pp.name,
-    coalesce(co.name || ', ','') || 'plan ' || to_char(pp.planned_date,'DD.MM.YYYY') || ', ' || round(pp.amount_net) || ' zł netto', pp.planned_date, 'faktury','payment_plan', pp.id
+    coalesce(co.name || ', ','') || 'plan ' || to_char(pp.planned_date,'DD.MM.YYYY') || ', ' || private.zl(pp.amount_net) || ' zł netto', pp.planned_date, 'faktury','payment_plan', pp.id
   from public.payment_plan pp join public.contracts k on k.id = pp.contract_id cross join cfg c left join public.companies co on co.id = k.company_id
   where pp.project_id = p and pp.invoice_id is null and not pp.skipped and pp.planned_date < c.today and k.status in ('podpisana','zakonczona') and private.can(p,'faktury',1)
   union all
-  select 'faktura_bez_umowy:' || i.id, 'faktura', 3, 'Faktura bez umowy: ' || i.number, coalesce(case when i.direction = 'koszt' then i.seller_name else i.buyer_name end,'') || ', ' || round(i.gross) || ' zł brutto', i.issue_date, 'faktury','invoices', i.id
+  select 'faktura_bez_umowy:' || i.id, 'faktura', 3, 'Faktura bez umowy: ' || i.number, coalesce(case when i.direction = 'koszt' then i.seller_name else i.buyer_name end,'') || ', ' || private.zl(i.gross) || ' zł brutto', i.issue_date, 'faktury','invoices', i.id
   from public.invoices i cross join cfg where i.project_id = p and i.contract_id is null and i.status <> 'zgodna' and private.can(p,'umowy',1)
   union all
   select 'ponad_umowe:' || k.id, 'faktura', 4, 'Faktury przekraczają wartość umowy: ' || coalesce(nullif(k.number,''), k.subject),
-    'Zafakturowano ' || round(f.net) || ' zł netto, umowa z aneksami ' || round(v.total) || ' zł', null, 'faktury','contracts', k.id
+    'Zafakturowano ' || private.zl(f.net) || ' zł netto, umowa z aneksami ' || private.zl(v.total) || ' zł', null, 'faktury','contracts', k.id
   from public.contracts k cross join cfg
   join (select contract_id, sum(net) net from public.invoices where project_id = p and contract_id is not null group by 1) f on f.contract_id = k.id
   join (select coalesce(parent_id, id) root, sum(value_net) total from public.contracts where project_id = p and status in ('podpisana','zakonczona') group by 1) v on v.root = k.id
@@ -1008,6 +1011,20 @@ select r.key, r.kind, r.severity, r.title, r.detail, r.due, r.module, r.ref_tabl
   a.note, a.snooze_until
 from raw r left join public.alert_states a on a.project_id = p and a.key = r.key
 order by r.severity desc, r.due nulls last
+$$;
+
+-- Szukanie w treści dokumentów i rysunków. „security invoker” = działa z prawami
+-- osoby pytającej, więc nie pokaże fragmentu pliku, którego nie wolno jej otworzyć.
+create function public.search_texts(p uuid, q text) returns table(file_path text, page int, snippet text)
+language sql stable security invoker set search_path = '' as $$
+  with hit as (
+    select t.file_path, t.content, strpos(lower(t.content), lower(q)) pos
+    from public.file_texts t where t.project_id = p and length(trim(q)) >= 3 and strpos(lower(t.content), lower(q)) > 0 limit 40
+  )
+  select h.file_path,
+    coalesce((select (m)[1]::int from regexp_matches(left(h.content, h.pos), '\[strona (\d+)\]', 'g') with ordinality r(m, o) order by o desc limit 1), 1),
+    regexp_replace(substr(h.content, greatest(1, h.pos - 70), 190), '\s+', ' ', 'g')
+  from hit h
 $$;
 
 -- ---------- FUNKCJE TYLKO DLA SERWERA I CLAUDE -------------------------
@@ -1031,7 +1048,7 @@ end $$;
 revoke execute on all functions in schema public from public, anon;
 revoke execute on function public.srv_check_setup(text), public.srv_finish_setup(), public.srv_use_token(text,text) from authenticated;
 grant execute on function public.srv_check_setup(text), public.srv_finish_setup(), public.srv_use_token(text,text) to service_role;
-grant execute on function public.register_login(text,text), public.touch_seen(), public.password_changed(), public.project_alerts(uuid) to authenticated, service_role;
+grant execute on function public.register_login(text,text), public.touch_seen(), public.password_changed(), public.project_alerts(uuid), public.search_texts(uuid,text) to authenticated, service_role;
 revoke execute on all functions in schema private from public, anon;
 grant execute on all functions in schema private to authenticated, service_role;
 revoke execute on function private.ai_grant(text,text) from authenticated, service_role;

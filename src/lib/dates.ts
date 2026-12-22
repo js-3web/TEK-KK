@@ -18,7 +18,10 @@ export const fmtAgo = (s: string | null | undefined) => {
   return fmtTime(s)
 }
 export const money = (n: number | null | undefined, cur = 'PLN') =>
-  n === null || n === undefined ? '–' : Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (cur === 'PLN' ? ' zł' : ` ${cur}`)
+  n === null || n === undefined ? '–' : Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' as unknown as boolean }) + (cur === 'PLN' ? ' zł' : ` ${cur}`)
+export const qtyText = (n: number | null | undefined) => (n === null || n === undefined ? '' : Number(n).toLocaleString('pl-PL', { maximumFractionDigits: 3, useGrouping: 'always' as unknown as boolean }))
+/** „12.01.2027 – 20.02.2027”, a gdy brakuje jednej daty: „od …” albo „do …”. */
+export const fmtRange = (a: string | null | undefined, b: string | null | undefined) => (a && b ? `${fmt(a)} – ${fmt(b)}` : a ? `od ${fmt(a)}` : b ? `do ${fmt(b)}` : '')
 export const MONTHS = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień']
 
 /** Niedziela wielkanocna, algorytm Meeusa/Jonesa/Butchera. */
