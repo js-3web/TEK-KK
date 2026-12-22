@@ -84,7 +84,7 @@ function ScopeTable({ projectId, rows, tasks, edit, onImport, onLink }: { projec
             <td className="num nowrap" data-l="Start robót">{d ? fmt(d.start) : <span className="danger">brak</span>}</td>
             <td className="num nowrap" data-l="Zapytanie do">{d && fmt(d.rfqBy)}</td><td className="num nowrap" data-l="Umowa do">{d && fmt(d.contractBy)}</td>
             <td><StepBadge n={r.n} />{s.status === 'umowa' && (c ? <Badge tone={isSigned(c) ? 'ok' : 'warn'}>{isSigned(c) ? 'Umowa podpisana' : 'Umowa niepodpisana'}</Badge> : money2 && <Badge tone="warn" icon={AlertTriangle}>Brak w ewidencji umów</Badge>)}</td>
-            <td>{edit ? <Sel aria-label={`Status: ${s.name}`} v={s.status} set={(x) => setStatus(r, x)} opts={SCOPE_STATUS} style={{ minWidth: 150 }} /> : SCOPE_STATUS[s.status]}</td>
+            <td>{edit ? <Sel aria-label={`Status: ${s.name}`} v={s.status} set={(x) => setStatus(r, x)} opts={SCOPE_STATUS} style={{ minWidth: 172 }} /> : SCOPE_STATUS[s.status]}</td>
             {money2 && <td className="right num nowrap" data-l="Budżet">{cost.get(s.id) ? money(cost.get(s.id)) : ''}</td>}
           </tr> })}</tbody>
         {money2 && total > 0 && <tfoot><tr><td colSpan={8} className="right muted">Razem na liście</td><td className="right num strong nowrap">{money(total)}</td></tr></tfoot>}
@@ -244,7 +244,8 @@ export function mergeSchedule(old: Task[], fresh: ImportedTask[], projectId: str
 function ImportSchedule({ projectId, tasks, onClose }: { projectId: string; tasks: Task[]; onClose: () => void }) {
   const [ready, setReady] = useState<ReturnType<typeof mergeSchedule> | null>(null)
   const [drop, setDrop] = useState(true)
-  const prepare = (list: ImportedTask[]) => setReady(mergeSchedule(tasks, list, projectId))
+  // gdy znika ponad połowa zadań, to pewnie inny albo niepełny plik, więc niczego nie usuwam bez zaznaczenia
+  const prepare = (list: ImportedTask[]) => { const m = mergeSchedule(tasks, list, projectId); setDrop(m.missing.length <= tasks.length / 2); setReady(m) }
   const rows = (r: Record<string, Cell>[]) => {
     const list: ImportedTask[] = r.map((x, i) => {
       const wbs = toText(x.wbs) || null, p = toNumber(x.progress) ?? 0
@@ -256,8 +257,9 @@ function ImportSchedule({ projectId, tasks, onClose }: { projectId: string; task
   }
   if (ready) return (
     <FormModal title="Sprawdź zmiany w harmonogramie" onClose={onClose} save="Zapisz harmonogram" onSave={() => { saveMany('schedule_tasks', ready.save); if (drop && ready.missing.length) removeMany('schedule_tasks', ready.missing.map((t) => t.id)); toast('Harmonogram zapisany'); onClose() }}>
-      <div className="stack"><p><b>{plural(ready.save.length, 'zadanie', 'zadania', 'zadań')}</b> w pliku: {ready.added} nowych, {ready.moved} ze zmienionym terminem.</p>
+      <div className="stack"><p><b>{plural(ready.save.length, 'zadanie', 'zadania', 'zadań')}</b> w pliku: nowe {ready.added}, ze zmienionym terminem {ready.moved}.</p>
         {tasks.length > 0 && <p className="muted">Plan pierwotny z poprzedniego wczytania zostaje, więc zobaczysz poślizgi. Powiązania z zakresem też zostają.</p>}
+        {ready.missing.length > tasks.length / 2 && <div className="note warn">W pliku brakuje większości dotychczasowych zadań. Upewnij się, że to właściwy harmonogram.</div>}
         {ready.missing.length > 0 && <><Chk v={drop} set={setDrop}>Usuń {plural(ready.missing.length, 'zadanie', 'zadania', 'zadań')}, których nie ma już w pliku</Chk><div className="small muted">{ready.missing.slice(0, 8).map((t) => t.name).join(', ')}{ready.missing.length > 8 ? '…' : ''}</div></>}</div>
     </FormModal>
   )

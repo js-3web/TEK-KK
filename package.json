@@ -9,7 +9,8 @@
     "build": "npm run prepare-assets && tsc -b && vite build",
     "lint": "oxlint src",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run --exclude 'tests/serwer/**'",
+    "test:serwer": "vitest run tests/serwer"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",

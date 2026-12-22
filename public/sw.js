@@ -10,16 +10,16 @@ self.addEventListener('message', (e) => {
   e.waitUntil(caches.open(CACHE).then(async (c) => {
     const want = new Set(e.data.map((u) => new URL(u, self.registration.scope).href))
     for (const k of await c.keys()) if (k.url.includes('/assets/') && !want.has(k.url)) await c.delete(k)
-    for (const u of want) if (!(await c.match(u))) await c.add(u).catch(() => {})
+    for (const u of want) if (!(await c.match(u, { ignoreVary: true }))) await c.add(u).catch(() => {})
   }))
 })
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
   if (e.request.mode === 'navigate') { // strona: najpierw sieć (świeża wersja), potem kopia
-    e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); void caches.open(CACHE).then((c) => c.put('./', k)) } return r }).catch(() => caches.match('./')))
+    e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); void caches.open(CACHE).then((c) => c.put('./', k)) } return r }).catch(() => caches.match('./', { ignoreVary: true })))
     return
   }
   if (!url.pathname.includes('/assets/') && !url.pathname.includes('/pdfjs/') && !/\.(svg|png|webmanifest)$/.test(url.pathname)) return
-  e.respondWith(caches.match(e.request).then((hit) => hit ?? fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); void caches.open(CACHE).then((c) => c.put(e.request, k)) } return r })))
+  e.respondWith(caches.match(e.request, { ignoreVary: true }).then((hit) => hit ?? fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); void caches.open(CACHE).then((c) => c.put(e.request, k)) } return r })))
 })

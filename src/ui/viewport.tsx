@@ -50,7 +50,8 @@ export async function imgSource(blob: Blob): Promise<Source> {
 }
 
 const mkCanvas = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); return c }
-function tint(c: HTMLCanvasElement, color: string) { const g = c.getContext('2d')!; g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'lighten'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'source-over' }
+/** Porównanie rewizji: najpierw usuwa kolory rysunku, żeby niebieska linia projektanta nie udawała zmiany, potem barwi kreski. */
+function tint(c: HTMLCanvasElement, color: string) { const g = c.getContext('2d')!; g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'saturation'; g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'lighten'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'source-over' }
 
 export type Tool = 'pan' | 'pin' | 'rect' | 'ink'
 export interface ViewportApi { zoom: (k: number) => void; fit: () => void }

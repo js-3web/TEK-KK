@@ -102,7 +102,7 @@ export async function createDemo(me: Profile, say: (s: string) => void): Promise
 
 /** Usuwa projekt przykładowy razem z plikami i firmami. */
 export async function removeDemo(id: string) {
-  const paths = [...getRows('drawing_revisions'), ...getRows('document_versions'), ...getRows('attachments')].filter((r) => r.project_id === id).map((r) => r.file_path)
+  const paths = [...getRows('drawing_revisions'), ...getRows('document_versions'), ...getRows('attachments'), ...getRows('invoices')].filter((r) => r.project_id === id).map((r) => r.file_path).filter((x): x is string => !!x)
   if (paths.length) await supabase.storage.from(BUCKET).remove(paths)
   removeMany('invoices', getRows('invoices').filter((i) => i.project_id === id).map((i) => i.id))
   removeMany('projects', [id])

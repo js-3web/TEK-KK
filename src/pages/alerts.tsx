@@ -48,9 +48,9 @@ export function AlertsPage({ projectId }: { projectId: string }) {
       </div>
       <div className="card">{rows.map((a) => <AlertItem key={a.key} projectId={projectId} a={a}>
         <span className="row wrap" style={{ justifyContent: 'flex-end', gap: 6 }}>
-          {a.due && <span className={'small num nowrap ' + (a.due < t ? 'danger strong' : 'muted')}>{fmt(a.due)}</span>}
+          {a.due && <span className={'small num nowrap ' + (a.due < t ? 'danger strong' : 'muted')}>{fmt(a.due).slice(0, 5)}<span className="hide-s">{fmt(a.due).slice(5)}</span></span>}
           {a.status !== 'nowy' && <Badge tone={TONE[a.status]}>{ALERT_STATUS[a.status]}{a.status === 'odlozony' && a.snooze_until ? ` do ${fmt(a.snooze_until).slice(0, 5)}` : ''}</Badge>}
-          {edit && (isOpenAlert(a) ? <>{a.status === 'nowy' && <button className="btn sm" onClick={() => setAlert(projectId, a.key, { status: 'w_toku' })}>Zajmuję się</button>}<button className="btn sm" onClick={() => setSnooze(a)}><BellOff />Odłóż</button><button className="btn sm ico" aria-label="Zamknij alert" title="Zamknij alert" onClick={() => setAlert(projectId, a.key, { status: 'zamkniety' })}><CheckCircle2 /></button></> : <button className="btn sm" onClick={() => setAlert(projectId, a.key, { status: 'nowy', snooze_until: null })}><RotateCcw />Przywróć</button>)}
+          {edit && (isOpenAlert(a) ? <>{a.status === 'nowy' && <button className="btn sm" onClick={() => setAlert(projectId, a.key, { status: 'w_toku' })}>Zajmuję się</button>}<button className="btn sm" onClick={() => setSnooze(a)}><BellOff className="hide-s" />Odłóż</button><button className="btn sm ico" aria-label="Zamknij alert" title="Zamknij alert" onClick={() => setAlert(projectId, a.key, { status: 'zamkniety' })}><CheckCircle2 /></button></> : <button className="btn sm" onClick={() => setAlert(projectId, a.key, { status: 'nowy', snooze_until: null })}><RotateCcw />Przywróć</button>)}
         </span></AlertItem>)}
         {!rows.length && <Empty title={all.length ? 'Nic nie pasuje do filtrów' : 'Nie ma żadnych alertów'}>{!all.length && 'Alerty liczą się same z harmonogramu, zakresu, umów, faktur i spraw.'}</Empty>}</div>
       <p className="small muted" style={{ marginTop: 10 }}>Alert znika sam, gdy przyczyna zostanie usunięta. Zamknięty nie wróci, dopóki sytuacja się nie zmieni.</p>

@@ -751,7 +751,7 @@ do $$ declare t text; begin
   end loop;
 end $$;
 
-create policy sel on public.profiles for select to authenticated using (id = (select auth.uid()) or (select private.is_admin()) or private.shares_project(id));
+create policy sel on public.profiles for select to authenticated using (id = (select auth.uid()) or (select private.is_admin()) or (is_admin and (select private.is_active())) or private.shares_project(id));
 create policy upd on public.profiles for update to authenticated using ((select private.is_admin())) with check ((select private.is_admin()));
 
 create policy sel on public.org_settings for select to authenticated using ((select private.is_active()));

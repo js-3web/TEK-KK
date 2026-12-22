@@ -30,7 +30,7 @@ export function TextSearch({ projectId }: { projectId: string }) {
       {open && <Modal title="Szukaj w treści plików" w={680} onClose={() => setOpen(false)}>
         <input className="in" type="search" autoFocus placeholder="np. klasa odporności, posadzka, dylatacja" aria-label="Szukany tekst" value={q} onChange={(e) => setQ(e.target.value)} />
         <div style={{ margin: '10px -18px 0' }}>
-          {hits?.map((h, i) => { const w = where(h); return w && <button key={i} className="li" onClick={() => { setOpen(false); go(w.path) }}><span className="grow"><span className="t">{w.name}</span><span className="s">…{h.snippet}…</span></span></button> })}
+          {hits?.map((h, i) => { const w = where(h); return w && <button key={i} className="li" onClick={() => { setOpen(false); go(w.path) }}><span className="grow"><span className="t">{w.name}</span><span className="s">…{h.snippet.replace(/\[?[a-z]*\s*\d+\]\s*/g, '')}…</span></span></button> })}
           {hits && !hits.length && <Empty title="Nie znaleziono">Skany bez warstwy tekstowej nie są przeszukiwane.</Empty>}
           {!hits && <p className="muted small" style={{ padding: '4px 18px' }}>Wpisz co najmniej 3 litery. Szukam w PDF, plikach Word, mailach i tekstach. Wyszukiwanie wymaga połączenia.</p>}
         </div>

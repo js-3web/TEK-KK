@@ -16,14 +16,15 @@ export const CONTRACT_TONE: Record<ContractStatus, Tone> = { do_przygotowania: '
 export const contractName = (c: Contract | undefined) => (c ? c.number || c.subject || 'Umowa bez numeru' : '')
 
 export function ContractsPage({ projectId }: { projectId: string }) {
-  const { seg } = useRoute()
-  const [tab, setTab] = useStored<'umowy' | 'kontrahenci' | 'wzory'>('umowy-widok', 'umowy')
+  const { seg } = useRoute(), lvl = useLevel(projectId)
+  const [tab, setTab] = useStored<'umowy' | 'kontrahenci' | 'wzory'>('umowy-widok', 'umowy'), [add, setAdd] = useState(false)
   return (
     <>
-      <div className="head"><h1>Umowy i zlecenia</h1></div>
+      <div className="head"><h1>Umowy i zlecenia</h1>{tab === 'umowy' && lvl('umowy') === 2 && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Umowa lub zlecenie</button>}</div>
       <Tabs v={tab} set={setTab} items={[['umowy', 'Ewidencja'], ['kontrahenci', 'Kontrahenci'], ['wzory', 'Wzory umów']]} />
       {tab === 'umowy' ? <Register projectId={projectId} /> : tab === 'kontrahenci' ? <Companies /> : <Templates />}
       {seg[3] && <ContractDrawer key={seg[3]} id={seg[3]} onClose={() => go(`p/${projectId}/umowy`)} />}
+      {add && <NewContract projectId={projectId} onClose={() => setAdd(false)} />}
     </>
   )
 }
@@ -33,7 +34,7 @@ function Register({ projectId }: { projectId: string }) {
   const list = useRows('contracts', (c) => c.project_id === projectId, [projectId])
   const companies = useRows('companies'), invoices = useRows('invoices', (i) => i.project_id === projectId, [projectId])
   const alerts = useAlerts(projectId).filter((a) => a.kind === 'umowa' && isOpenAlert(a))
-  const [text, setText] = useState(''), [st, setSt] = useState(''), [dir, setDir] = useState(''), [add, setAdd] = useState(false)
+  const [text, setText] = useState(''), [st, setSt] = useState(''), [dir, setDir] = useState('')
   const edit = lvl('umowy') === 2, seeInv = lvl('faktury') > 0
   const co = (c: Contract) => companies.find((x) => x.id === c.company_id)?.name
   const rows = list.filter((c) => (!st || c.status === st) && (!dir || c.direction === dir) && (!text || hits(text, c.number, c.subject, co(c), c.branch)))
@@ -52,7 +53,6 @@ function Register({ projectId }: { projectId: string }) {
         <select aria-label="Status" value={st} onChange={(e) => setSt(e.target.value)}><option value="">Każdy status</option>{Object.entries(CONTRACT_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <select aria-label="Kierunek" value={dir} onChange={(e) => setDir(e.target.value)}><option value="">Kosztowe i sprzedażowe</option><option value="koszt">Kosztowe (podwykonawcy)</option><option value="przychod">Sprzedażowe (inwestor)</option></select>
         <span className="grow" /><button className="btn ghost ico" aria-label="Pobierz do Excela" title="Pobierz do Excela" onClick={csv}><Download /></button>
-        {edit && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Umowa lub zlecenie</button>}
       </div>
       <div className="card tw"><table className="cards"><thead><tr><th>Numer</th><th>Kontrahent i przedmiot</th><th>Status</th><th>Termin</th><th className="right">Wartość netto</th>{seeInv && <th className="right">Zafakturowano</th>}</tr></thead>
         <tbody>{rows.map((c) => { const v = total(c), b = billed(c)
@@ -66,7 +66,6 @@ function Register({ projectId }: { projectId: string }) {
           </tr> })}</tbody></table>
         {!rows.length && <Empty title={list.length ? 'Nic nie pasuje do filtrów' : 'Ewidencja jest pusta'}>{!list.length && 'Wpisuj tu każdą umowę i zlecenie, także te dopiero planowane. Przypomnę, gdy roboty ruszą bez podpisu.'}</Empty>}</div>
       {list.some(isSigned) && <p className="small muted num" style={{ marginTop: 10 }}>Podpisane razem z aneksami: sprzedaż {money(sums[0][1])}, koszty {money(sums[1][1])} netto.</p>}
-      {add && <NewContract projectId={projectId} onClose={() => setAdd(false)} />}
     </>
   )
 }
@@ -185,6 +184,7 @@ function PlanEditor({ c, edit }: { c: Contract; edit: boolean }) {
 }
 
 // ---------- generator ----------
+const pretty = (f: string) => (f[0].toUpperCase() + f.slice(1)).replace(/_/g, ' ')
 function Generator({ c, onClose }: { c: Contract; onClose: () => void }) {
   const templates = useRows('contract_templates').sort((a, b) => Number(b.branch === c.branch) - Number(a.branch === c.branch) || a.name.localeCompare(b.name, 'pl'))
   const company = useRow('companies', c.company_id), project = useProject(c.project_id), [org] = useRows('org_settings')
@@ -209,8 +209,8 @@ function Generator({ c, onClose }: { c: Contract; onClose: () => void }) {
     <FormModal title="Umowa ze wzoru" w={760} onClose={onClose} onSave={run} save="Pobierz dokument Word" disabled={!t}>
       {!templates.length ? <Empty title="Nie ma jeszcze wzorów">Dodaj wzór w zakładce „Wzory umów”.</Empty> : <div className="stack">
         <F l="Wzór"><Sel v={tid} set={setTid} opts={templates.map((x) => [x.id, x.name + (x.branch ? `, ${x.branch}` : '')] as const)} /></F>
-        {empty.length > 0 && <div className="note warn">Puste pola: {empty.map((f) => labels[f] ?? f.replace(/_/g, ' ')).join(', ')}. W dokumencie zostaną wielokropki.</div>}
-        <div className="fg">{t?.fields.map((f) => <F key={f} l={labels[f] ?? f.replace(/_/g, ' ')}><Txt v={val(f)} set={(x) => setExtra((e) => ({ ...e, [f]: x }))} style={val(f) ? undefined : { borderColor: '#e0a100' }} /></F>)}</div>
+        {empty.length > 0 && <div className="note warn">Puste pola: {empty.map((f) => labels[f] ?? pretty(f)).join(', ')}. W dokumencie zostaną wielokropki.</div>}
+        <div className="fg">{t?.fields.map((f) => <F key={f} l={labels[f] ?? pretty(f)}><Txt v={val(f)} set={(x) => setExtra((e) => ({ ...e, [f]: x }))} style={val(f) ? undefined : { borderColor: '#e0a100' }} /></F>)}</div>
         <label className="chk"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /><span>Zachowaj kopię w plikach umowy</span></label>
       </div>}
     </FormModal>

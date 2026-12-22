@@ -28,10 +28,11 @@ export const cfgOf = (p: Project | undefined): ProjectSettings => ({ ...DEFAULT_
 export const isSigned = (c: Contract | undefined) => c?.status === 'podpisana' || c?.status === 'zakonczona'
 
 // ---------- dopasowanie tabeli do harmonogramu po nazwie ----------
-const STOP = new Set(['oraz', 'wraz', 'robot', 'prace', 'wykon', 'monta', 'dosta', 'hali', 'hala', 'dla', 'nad', 'pod', 'the'])
+const STOP = new Set(['oraz', 'wraz', 'robo', 'prac', 'wyko', 'mont', 'dost', 'hali', 'hala', 'dla', 'nad', 'pod', 'the'])
+// początek słowa wystarcza, bo polskie końcówki się zmieniają: dach, dachu, dachowe
 const stems = (s: string) => {
   const w = s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').match(/[a-z0-9]{3,}/g) ?? []
-  return new Set(w.map((x) => x.slice(0, 5)).filter((x) => !STOP.has(x)))
+  return new Set(w.map((x) => x.slice(0, 4)).filter((x) => !STOP.has(x)))
 }
 export function similarity(a: string, b: string): number {
   const x = stems(a), y = stems(b)

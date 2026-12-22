@@ -121,8 +121,8 @@ export function Viewer({ projectId, title, subtitle, path, type, compare, issues
           <button className={'btn ico' + (tool === 'rect' ? ' on' : '')} aria-pressed={tool === 'rect'} aria-label="Zaznacz obszar" title="Zaznacz obszar" onClick={() => pickTool('rect')}><Square /></button>
           <button className={'btn ico' + (tool === 'ink' ? ' on' : '')} aria-pressed={tool === 'ink'} aria-label="Szkic odręczny" title="Szkic odręczny, także rysikiem" onClick={() => pickTool('ink')}><Pencil /></button>
         </div>}
-        {model && <button className={'btn ico' + (panel === 'layers' ? ' on' : '')} aria-label="Warstwy" title="Warstwy" onClick={() => setPanel((p) => (p === 'layers' ? '' : 'layers'))}><Layers /></button>}
-        <button className={'btn' + (panel === 'list' ? ' on' : '')} onClick={() => setPanel((p) => (p === 'list' ? '' : 'list'))}><List />{shown.length}</button>
+        {model && <button className={'btn ico later' + (panel === 'layers' ? ' on' : '')} aria-label="Warstwy" title="Warstwy" onClick={() => setPanel((p) => (p === 'layers' ? '' : 'layers'))}><Layers /></button>}
+        <button className={'btn' + (panel === 'list' ? ' on' : '')} aria-label={`Sprawy tutaj: ${shown.length}`} onClick={() => setPanel((p) => (p === 'list' ? '' : 'list'))}><List />{shown.length}</button>
       </div>
       {banner}
       {compare && <div className="note row wrap" style={{ borderRadius: 0 }}><span className="row"><i style={{ width: 14, height: 14, background: '#dc2626', borderRadius: 3 }} />tylko w {compare.label} (usunięte)</span><span className="row"><i style={{ width: 14, height: 14, background: '#0a58ca', borderRadius: 3 }} />tylko w {compare.current} (dodane)</span><span>ciemne: bez zmian</span></div>}

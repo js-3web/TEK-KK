@@ -34,9 +34,11 @@ function DrawingList({ projectId }: { projectId: string }) {
     return (
       <a className="li" key={d.id} href={`#/p/${projectId}/rysunki/${d.id}`}>
         <span className="grow"><span className="t">{d.number} <span style={{ fontWeight: 500 }}>{d.title}</span></span><span className="s">{cur ? `${cur.file_type.toUpperCase()}, dodano ${fmt(cur.created_at)}` : 'Brak pliku'}</span></span>
-        {fresh && <Badge tone="org">Nowa rewizja</Badge>}
-        {open.length > 0 && <Badge tone={open.some((i) => i.weight === 4) ? 'crit' : 'info'} icon={MapPin} title="Otwarte sprawy">{open.length}</Badge>}
-        {cur && <Badge title={`Rewizji: ${n}`}>rew. {cur.rev}</Badge>}
+        <span className="row wrap">
+          {fresh && <Badge tone="org">Nowa rewizja</Badge>}
+          {open.length > 0 && <Badge tone={open.some((i) => i.weight === 4) ? 'crit' : 'info'} icon={MapPin} title="Otwarte sprawy">{open.length}</Badge>}
+          {cur && <Badge title={`Rewizji: ${n}`}>rew. {cur.rev}</Badge>}
+        </span>
       </a>
     )
   }
@@ -144,8 +146,8 @@ function DrawingView({ projectId, id, focus, revParam, pageParam }: { projectId:
         link={{ drawing_id: id, revision_id: rev.id }} defaultKind="uwaga" canAdd={lvl('sprawy') === 2} backTo={`p/${projectId}/rysunki`} focusId={focus}
         compare={other ? { path: other.file_path, label: `rew. ${other.rev}`, current: `rew. ${rev.rev}` } : null}
         header={<>
-          {canCompare.length > 0 && (other ? <button className="btn on" onClick={() => setCmp(null)}><Columns2 />Zakończ porównanie</button> : <select aria-label="Porównaj z rewizją" value="" onChange={(e) => setCmp(e.target.value)}><option value="">Porównaj z…</option>{canCompare.map((r) => <option key={r.id} value={r.id}>rew. {r.rev}</option>)}</select>)}
-          <button className="btn" onClick={() => setHist(true)}><History />Rewizje ({revs.length})</button>
+          {canCompare.length > 0 && (other ? <button className="btn on later" onClick={() => setCmp(null)}><Columns2 />Zakończ porównanie</button> : <select aria-label="Porównaj z rewizją" value="" onChange={(e) => setCmp(e.target.value)}><option value="">Porównaj z…</option>{canCompare.map((r) => <option key={r.id} value={r.id}>rew. {r.rev}</option>)}</select>)}
+          <button className="btn" aria-label={`Rewizje: ${revs.length}`} title="Historia rewizji" onClick={() => setHist(true)}><History /><span className="hide-s">Rewizje</span> {revs.length}</button>
         </>}
         banner={old ? <div className="note crit row wrap" style={{ borderRadius: 0 }}><AlertTriangle size={18} /><b className="grow">To jest nieaktualna rewizja {rev.rev}. Obowiązuje rewizja {cur!.rev}.</b><button className="btn sm" onClick={() => pickRev(cur!.id)}>Pokaż obowiązującą</button></div> : undefined} />
       {hist && <Revisions d={d} revs={revs} edit={edit} onAdd={() => setAdd(true)} onPick={(r) => { setHist(false); pickRev(r) }} onClose={() => setHist(false)} />}

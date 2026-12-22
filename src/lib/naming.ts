@@ -11,9 +11,9 @@ export function guessDrawing(fileName: string): Guess {
   s = s.replace(/\s+/g, ' ').trim()
   const first = s.match(/^[^\s_]+/)?.[0] ?? s
   // numer to pierwszy człon, o ile zawiera cyfrę; „K 05” traktujemy razem
-  const pair = s.match(/^([A-Za-z]{1,4})[\s_](\d[\w.-]*)/)
+  const pair = s.match(/^([A-Za-z]{1,4})[\s_](\d[A-Za-z0-9.-]*)/)
   const number = pair ? `${pair[1]}-${pair[2]}` : /\d/.test(first) ? first : s
-  const used = pair ? pair[0].length : /\d/.test(first) ? first.length : 0
+  const used = pair ? pair[0].length : /\d/.test(first) ? first.length : s.length
   const title = s.slice(used).replace(/_/g, ' ').replace(/^[\s\-–.]+|[\s\-–.]+$/g, '')
   return { number: number.replace(/^[-_.]+|[-_.]+$/g, ''), rev, title }
 }

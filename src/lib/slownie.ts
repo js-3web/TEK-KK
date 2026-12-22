@@ -11,7 +11,7 @@ export function slownie(kwota: number): string {
   let n = zl, i = 0
   while (n > 0) {
     const t = n % 1000
-    if (t) parts.unshift(i && t === 1 ? G[i][0] : `${upTo999(t)} ${i ? form(t, G[i]) : ''}`.trim())
+    if (t) parts.unshift(`${upTo999(t)} ${i ? form(t, G[i]) : ''}`.trim())
     n = Math.floor(n / 1000); i++
   }
   return `${kwota < 0 ? 'minus ' : ''}${parts.join(' ').replace(/ +/g, ' ') || 'zero'} ${form(zl, ['złoty', 'złote', 'złotych'])} ${String(gr % 100).padStart(2, '0')}/100`

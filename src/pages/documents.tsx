@@ -102,7 +102,7 @@ function DocumentView({ projectId, id, focus, verParam, pageParam }: { projectId
   const [info, setInfo] = useState(false)
   if (!d) return <Empty title={sync.phase === 'start' ? 'Wczytuję…' : 'Nie ma takiego dokumentu albo nie masz do niego dostępu'} action={<button className="btn" onClick={() => go(`p/${projectId}/dokumenty`)}>Lista dokumentów</button>} />
   const cur = vers.find((v) => v.id === d.current_version_id) ?? vers[0], v = vers.find((x) => x.id === verParam) ?? cur
-  const infoBtn = <button className="btn" onClick={() => setInfo(true)}><Eye />Wersje i dostęp</button>
+  const infoBtn = <button className="btn" aria-label="Wersje i dostęp" onClick={() => setInfo(true)}><Eye /><span className="hide-s">Wersje i dostęp</span></button>
   const panel = info && <DocInfo d={d} vers={vers} edit={lvl('dokumenty') === 2} onClose={() => setInfo(false)} />
   if (!v) return <><Empty title="Brak pliku" action={infoBtn} />{panel}</>
   const e = ext(v.file_name), kind = e === 'pdf' ? 'pdf' : isImage(v.file_name) ? 'img' : e === 'dxf' ? 'dxf' : null

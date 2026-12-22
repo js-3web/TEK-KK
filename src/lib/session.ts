@@ -35,7 +35,7 @@ export function useAlerts(projectId: string | undefined): AlertRow[] {
 export const isOpenAlert = (a: AlertRow) => a.status === 'nowy' || a.status === 'w_toku'
 
 export const useProject = (id: string | undefined): Project | undefined => useRow('projects', id)
-export const personName = (id: string | null | undefined) => (id ? getRows('profiles').find((p) => p.id === id)?.full_name ?? 'Nieznana osoba' : '–')
+export const personName = (id: string | null | undefined) => (id ? getRows('profiles').find((p) => p.id === id)?.full_name ?? 'Osoba spoza projektu' : '–')
 /** Osoby, którym można przypisać sprawę w tym projekcie. */
 export function usePeople(projectId: string | undefined): Profile[] {
   const members = useRows('project_members', (m) => m.project_id === projectId, [projectId])

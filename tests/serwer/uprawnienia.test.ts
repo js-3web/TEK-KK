@@ -39,7 +39,7 @@ const upload = (who: Who, path: string) => c[who].storage.from('tek-kk').upload(
 const canRead = async (who: Who, path: string) => !(await c[who].storage.from('tek-kk').download(path)).error
 
 beforeAll(async () => {
-  sql('delete from auth.users; delete from public.projects; delete from private.setup')
+  sql('delete from auth.users; delete from public.projects; delete from public.invoices; delete from private.setup')
   const code = randomBytes(6).toString('hex')
   sql(`insert into private.setup(code_hash) values ('${createHash('sha256').update(code).digest('hex')}')`)
   const anon = fresh()
@@ -92,6 +92,11 @@ describe('projekty i role', () => {
     expect(await count('admin', 'projects')).toBe(2)
     expect((await ins('kb', 'project_members', { project_id: P2, user_id: id.kb, role: 'prezes', perms: { umowy: 2 } })).error).toBeTruthy()
   })
+  test('nazwisko administratora widzą aktywne konta, obcych sobie ludzi nikt', async () => {
+    expect(await count('inz', 'profiles', ['id', id.admin])).toBe(1)
+    expect(await count('inz', 'profiles', ['id', id.kb])).toBe(1)
+    expect(await count('obcy', 'profiles', ['id', id.kb])).toBe(0)
+  })
   test('nikt poza adminem nie podniesie sobie uprawnień', async () => {
     await c.kb.from('project_members').update({ perms: { umowy: 2, faktury: 2 } }).eq('user_id', id.kb)
     await c.kb.from('profiles').update({ is_admin: true, team_access: 2 }).eq('id', id.kb)
@@ -119,6 +124,7 @@ describe('dokumenty', () => {
       expect(await count(who, 'documents', ['id', umowa.d.id]), who).toBe(sees ? 1 : 0)
       expect(await count(who, 'document_versions', ['document_id', umowa.d.id]), who).toBe(sees ? 1 : 0)
       expect(await count(who, 'file_texts', ['file_path', umowa.path]), who).toBe(sees ? 1 : 0)
+      expect(((await c[who].rpc('search_texts', { p: P, q: 'tajna' })).data as { file_path: string }[]).map((h) => h.file_path).includes(umowa.path), `szukanie w treści: ${who}`).toBe(sees)
       expect(await canRead(who, umowa.path), who).toBe(sees)
       expect(await canRead(who, spec.path), who).toBe(true)
     }
