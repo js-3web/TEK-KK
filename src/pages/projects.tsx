@@ -40,7 +40,7 @@ export function ProjectForm({ p, onClose }: { p?: Project; onClose: () => void }
 }
 
 // ---------- pulpit ----------
-const ACT_PATH: Record<ModuleKey, string> = { rysunki: 'rysunki', sprawy: 'sprawy', dokumenty: 'dokumenty', harmonogram: 'harmonogram', umowy: 'umowy', faktury: 'faktury', ustalenia: 'ustalenia', ryzyka: 'alerty' }
+const ACT_PATH: Record<ModuleKey, string> = { rysunki: 'rysunki', sprawy: 'sprawy', dokumenty: 'dokumenty', harmonogram: 'harmonogram', umowy: 'umowy', faktury: 'faktury', ustalenia: 'ustalenia', ryzyka: 'alerty', rozmowy: 'rozmowy' }
 export function Dashboard({ projectId }: { projectId: string }) {
   const p = useProject(projectId)!, me = useMe(), lvl = useLevel(projectId), all = useAlerts(projectId), alerts = all.filter(isOpenAlert)
   const issues = useRows('issues', (i) => i.project_id === projectId && i.status !== 'zamknieta' && i.kind !== 'ryzyko', [projectId]), mine = issues.filter((i) => i.assignee_id === me.id)

@@ -496,8 +496,9 @@
     }
   },
   "functions": {
-    // Obie funkcje same sprawdzają, kto je wywołuje
+    // Te funkcje same sprawdzają, kto je wywołuje
     "konta": { "enabled": true, "verify_jwt": false, "entrypoint": "./functions/konta/index.ts" },
-    "ai-plik": { "enabled": true, "verify_jwt": false, "entrypoint": "./functions/ai-plik/index.ts" }
+    "ai-plik": { "enabled": true, "verify_jwt": false, "entrypoint": "./functions/ai-plik/index.ts" },
+    "powiadom": { "enabled": true, "verify_jwt": false, "entrypoint": "./functions/powiadom/index.ts" }
   }
 }

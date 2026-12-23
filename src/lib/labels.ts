@@ -2,14 +2,14 @@ import type { AlertStatus, ContractStatus, DecisionSource, IssueKind, IssueStatu
 
 export const ROLES: Record<Role, string> = { prezes: 'Prezes', kierownik_budowy: 'Kierownik budowy', inzynier: 'Inżynier budowy', projektant: 'Projektant' }
 export const ROLE_KEYS = Object.keys(ROLES) as Role[]
-export const MODULES: Record<ModuleKey, string> = { rysunki: 'Rysunki', sprawy: 'Sprawy', dokumenty: 'Dokumenty', harmonogram: 'Harmonogram i zakres', umowy: 'Umowy i zlecenia', faktury: 'Faktury', ustalenia: 'Ustalenia', ryzyka: 'Alerty i ryzyka' }
+export const MODULES: Record<ModuleKey, string> = { rysunki: 'Rysunki', sprawy: 'Sprawy', dokumenty: 'Dokumenty', harmonogram: 'Harmonogram i zakres', umowy: 'Umowy i zlecenia', faktury: 'Faktury', ustalenia: 'Ustalenia', ryzyka: 'Alerty i ryzyka', rozmowy: 'Rozmowy' }
 export const LEVELS = ['brak', 'podgląd', 'edycja'] as const
 /** Punkt wyjścia przy dodawaniu osoby do projektu. Każdej osobie można to potem zmienić osobno. */
 export const DEFAULT_PERMS: Record<Role, Perms> = {
-  prezes: { rysunki: 1, sprawy: 1, dokumenty: 1, harmonogram: 1, umowy: 1, faktury: 1, ustalenia: 1, ryzyka: 1 },
-  kierownik_budowy: { rysunki: 2, sprawy: 2, dokumenty: 1, harmonogram: 1, umowy: 0, faktury: 0, ustalenia: 2, ryzyka: 1 },
-  inzynier: { rysunki: 1, sprawy: 2, dokumenty: 1, harmonogram: 1, umowy: 0, faktury: 0, ustalenia: 1, ryzyka: 0 },
-  projektant: { rysunki: 2, sprawy: 1, dokumenty: 1, harmonogram: 0, umowy: 0, faktury: 0, ustalenia: 0, ryzyka: 0 },
+  prezes: { rysunki: 1, sprawy: 1, dokumenty: 1, harmonogram: 1, umowy: 1, faktury: 1, ustalenia: 1, ryzyka: 1, rozmowy: 2 },
+  kierownik_budowy: { rysunki: 2, sprawy: 2, dokumenty: 1, harmonogram: 1, umowy: 0, faktury: 0, ustalenia: 2, ryzyka: 1, rozmowy: 2 },
+  inzynier: { rysunki: 1, sprawy: 2, dokumenty: 1, harmonogram: 1, umowy: 0, faktury: 0, ustalenia: 1, ryzyka: 0, rozmowy: 2 },
+  projektant: { rysunki: 2, sprawy: 1, dokumenty: 1, harmonogram: 0, umowy: 0, faktury: 0, ustalenia: 0, ryzyka: 0, rozmowy: 2 },
 }
 export const ISSUE_KINDS: Record<IssueKind, string> = { uwaga: 'Uwaga', zakres: 'Zakres do pamiętania', zadanie: 'Zadanie', notatka: 'Notatka', ryzyko: 'Ryzyko' }
 export const ISSUE_STATUS: Record<IssueStatus, string> = { nowa: 'Nowa', w_toku: 'W toku', do_sprawdzenia: 'Do sprawdzenia', zamknieta: 'Zamknięta' }

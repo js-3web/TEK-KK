@@ -10,7 +10,7 @@
     "lint": "oxlint src",
     "preview": "vite preview",
     "test": "vitest run --exclude 'tests/serwer/**'",
-    "test:serwer": "vitest run tests/serwer"
+    "test:serwer": "vitest run tests/serwer --no-file-parallelism"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",
