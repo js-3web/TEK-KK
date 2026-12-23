@@ -1,6 +1,6 @@
 // Opis danych. Każdy interfejs odpowiada jednej tabeli w bazie.
 export type Id = string
-export type ModuleKey = 'rysunki' | 'sprawy' | 'dokumenty' | 'harmonogram' | 'umowy' | 'faktury' | 'ustalenia' | 'ryzyka'
+export type ModuleKey = 'rysunki' | 'sprawy' | 'dokumenty' | 'harmonogram' | 'umowy' | 'faktury' | 'ustalenia' | 'ryzyka' | 'rozmowy'
 export type Role = 'prezes' | 'kierownik_budowy' | 'inzynier' | 'projektant'
 export type Perms = Partial<Record<ModuleKey, 0 | 1 | 2>>
 
@@ -8,7 +8,7 @@ export interface Profile { id: Id; full_name: string; email: string; position: s
 export interface OrgSettings { id: Id; name: string; nip: string | null; address: string | null }
 export interface ProjectSettings { prep_days: number; tender_days: number; delivery_days: number; remind_days: number }
 export interface Project { id: Id; code: string; name: string; address: string | null; client_name: string | null; status: 'przygotowanie' | 'w_realizacji' | 'zakonczony'; start_date: string | null; finish_date: string | null; description: string | null; settings: ProjectSettings; is_demo: boolean; created_at: string }
-export interface Member { id: Id; project_id: Id; user_id: Id; role: Role; perms: Perms }
+export interface Member { id: Id; project_id: Id; user_id: Id; role: Role; perms: Perms; created_at?: string }
 export interface LoginLog { id: Id; user_id: Id; event: 'logowanie' | 'otwarcie'; device: string | null; at: string }
 export interface Presence { id: Id; last_login_at: string | null; last_seen_at: string | null }
 export interface Company { id: Id; name: string; nip: string | null; address: string | null; representative: string | null; contact_person: string | null; email: string | null; phone: string | null; branch: string | null; note: string | null; source: 'reczne' | 'ai'; confirmed: boolean }
@@ -46,6 +46,14 @@ export interface Attachment { id: Id; project_id: Id | null; parent_type: 'spraw
 export interface AiJob { id: Id; project_id: Id; kind: 'ustalenia' | 'zakres' | 'umowa' | 'umowy_pliki' | 'kontrahenci' | 'rewizja' | 'ryzyka' | 'inne'; title: string; instruction: string | null; ref_type: string | null; ref_id: Id | null; status: 'oczekuje' | 'w_toku' | 'gotowe' | 'blad'; result: string | null; created_at: string; finished_at: string | null }
 export interface Activity { id: Id; project_id: Id; user_id: Id | null; module: ModuleKey; action: string; label: string | null; ref_id: Id | null; at: string }
 
+export interface ChatRoom { id: Id; project_id: Id; name: string | null; is_general: boolean; last_message_at: string | null; created_by: Id | null; created_at: string }
+export interface ChatMember { id: Id; room_id: Id; user_id: Id; created_at: string }
+export type LinkTable = 'drawings' | 'issues' | 'documents' | 'contracts' | 'invoices' | 'decisions' | 'schedule_tasks' | 'scope_items'
+export interface ChatLink { t: LinkTable; id: Id }
+export interface ChatFile { file_path: string; file_name: string; mime: string | null; size: number | null }
+export interface ChatMessage { id: Id; room_id: Id; project_id: Id; kind: 'wiadomosc' | 'zmiana'; body: string; links: ChatLink[]; files: ChatFile[]; reply_to: Id | null; is_ai: boolean; deleted_at: string | null; created_by: Id | null; created_at: string }
+export interface ChatRead { id: Id; room_id: Id; user_id: Id; last_read_at: string; muted: boolean }
+
 export interface Tables {
   profiles: Profile; org_settings: OrgSettings; projects: Project; project_members: Member; presence: Presence
   companies: Company; drawings: Drawing; drawing_revisions: DrawingRevision; documents: Doc; document_versions: DocVersion
@@ -54,6 +62,7 @@ export interface Tables {
   invoices: Invoice; payment_plan: PlanRow; accounting_rows: AccountingRow
   employees: Employee; leaves: Leave; calendar_periods: CalendarPeriod; advances: Advance; advance_items: AdvanceItem
   attachments: Attachment; ai_jobs: AiJob; activity: Activity
+  chat_rooms: ChatRoom; chat_room_members: ChatMember; chat_messages: ChatMessage; chat_reads: ChatRead
 }
 export type TableName = keyof Tables
-export const TABLES: TableName[] = ['profiles', 'org_settings', 'projects', 'project_members', 'presence', 'companies', 'drawings', 'drawing_revisions', 'documents', 'document_versions', 'contracts', 'contract_templates', 'schedule_tasks', 'scope_items', 'scope_costs', 'issues', 'issue_comments', 'alert_states', 'decisions', 'invoices', 'payment_plan', 'accounting_rows', 'employees', 'leaves', 'calendar_periods', 'advances', 'advance_items', 'attachments', 'ai_jobs', 'activity']
+export const TABLES: TableName[] = ['profiles', 'org_settings', 'projects', 'project_members', 'presence', 'companies', 'drawings', 'drawing_revisions', 'documents', 'document_versions', 'contracts', 'contract_templates', 'schedule_tasks', 'scope_items', 'scope_costs', 'issues', 'issue_comments', 'alert_states', 'decisions', 'invoices', 'payment_plan', 'accounting_rows', 'employees', 'leaves', 'calendar_periods', 'advances', 'advance_items', 'attachments', 'ai_jobs', 'activity', 'chat_rooms', 'chat_room_members', 'chat_messages', 'chat_reads']

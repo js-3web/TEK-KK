@@ -22,6 +22,8 @@ export function TextSearch({ projectId }: { projectId: string }) {
     if (v) { const d = getRows('documents').find((x) => x.id === v.document_id); return { name: `${d?.title ?? v.file_name}, str. ${h.page}`, path: `p/${projectId}/dokumenty/${v.document_id}?wer=${v.id}&str=${h.page}` } }
     const a = getRows('attachments').find((x) => x.file_path === h.file_path)
     if (a) return { name: `Załącznik: ${a.file_name}`, path: a.parent_type === 'ustalenie' ? `p/${projectId}/ustalenia/${a.parent_id}` : a.parent_type === 'umowa' ? `p/${projectId}/umowy/${a.parent_id}` : `p/${projectId}/sprawy/${a.parent_id}` }
+    const [, mod, room, , file] = h.file_path.split('/')
+    if (mod === 'rozmowy') return { name: `Rozmowa: ${file}`, path: `p/${projectId}/rozmowy/${room}` }
     return null
   }
   return (

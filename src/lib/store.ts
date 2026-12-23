@@ -63,16 +63,19 @@ function withPending(table: TableName, row: Row): Row {
 }
 const isDeletedLocally = (table: TableName, id: string) => outbox.some((o) => o.table === table && !o.error && ((o.type === 'delete' && o.rowId === id) || (o.type === 'deleteMany' && o.ids!.includes(id))))
 
+// Tabele, które rosną bez końca: na urządzeniu trzymamy tylko najnowsze wpisy
+const RECENT: Partial<Record<TableName, { by: string; limit: number }>> = { activity: { by: 'at', limit: 200 }, chat_messages: { by: 'created_at', limit: 500 } }
+
 async function fetchTable(table: TableName) {
   const rows: Row[] = []
-  const limit = table === 'activity' ? 200 : Infinity
+  const recent = RECENT[table]
   for (let from = 0; ; from += 1000) {
     let q = supabase.from(table).select('*')
-    q = table === 'activity' ? q.order('at', { ascending: false }).limit(limit) : q.order('id').range(from, from + 999)
+    q = recent ? q.order(recent.by, { ascending: false }).limit(recent.limit) : q.order('id').range(from, from + 999)
     const { data: part, error } = await q
     if (error) throw error
     rows.push(...(part as Row[]))
-    if (part.length < 1000 || table === 'activity') break
+    if (part.length < 1000 || recent) break
   }
   const next = new Map<string, Row>()
   for (const r of rows) if (!isDeletedLocally(table, r.id)) next.set(r.id, withPending(table, r))
@@ -286,6 +289,7 @@ function defaults(table: TableName): Record<string, unknown> {
     case 'employees': return { active: true, limits: {} }
     case 'ai_jobs': return { status: 'oczekuje' }
     case 'issue_comments': return { kind: 'komentarz' }
+    case 'chat_messages': return { kind: 'wiadomosc', body: '', links: [], files: [], reply_to: null, is_ai: false, deleted_at: null }
     default: return {}
   }
 }
@@ -313,23 +317,22 @@ export async function startStore(uid: string) {
 
 function connectLive() {
   if (channel) void supabase.removeChannel(channel)
-  let wasDown = false
   channel = supabase.channel('zmiany').on('postgres_changes', { event: '*', schema: 'public' }, (p) => {
     const table = p.table as TableName
     if (!data[table]) return
     if (p.eventType === 'DELETE') {
-      const id = (p.old as Row).id
+      const id = (p.old as Row).id, member = table === 'chat_room_members' ? data[table].get(id) : undefined
       if (id && data[table].delete(id)) changed(table)
+      if (member?.user_id === userId) void refreshAll() // zabrano mi dostęp do rozmowy
     } else if (!isDeletedLocally(table, (p.new as Row).id)) applyRemote(table, p.new as Row)
     setSync({ lastSync: Date.now() })
     // zmiana uprawnień zmienia widoczność danych, więc pobieramy je od nowa
-    if (table === 'project_members' || table === 'documents' || (table === 'profiles' && (p.new as Row)?.id === userId)) void refreshAll()
-  }).subscribe((status) => {
-    const live = status === 'SUBSCRIBED'
-    setSync({ live })
-    if (live && wasDown) void refreshAll()
-    if (!live) wasDown = true
-  })
+    if (table === 'project_members' || table === 'documents' || (table === 'profiles' && (p.new as Row)?.id === userId) || (table === 'chat_room_members' && (p.new as Row)?.user_id === userId)) void refreshAll()
+  }).on('system', {}, (p: { extension?: string; status?: string }) => {
+    // Serwer przekazuje zmiany dopiero od tego komunikatu, parę sekund po połączeniu.
+    // Dane pobieramy jeszcze raz, żeby nie zgubić tego, co ktoś zapisał w przerwie.
+    if (p.extension === 'postgres_changes' && p.status === 'ok') void refreshAll()
+  }).subscribe((status) => setSync({ live: status === 'SUBSCRIBED' }))
 }
 
 async function wipeLocal() {
@@ -370,6 +373,10 @@ export function useRow<T extends TableName>(table: T, id: string | null | undefi
 }
 export const getRow = <T extends TableName>(table: T, id: string | null | undefined) => (id ? (data[table].get(id) as unknown as Tables[T] | undefined) : undefined)
 export const getRows = <T extends TableName>(table: T) => [...data[table].values()] as unknown as Tables[T][]
+/** Wiersz, który serwer odesłał poza kolejką (wynik funkcji). */
+export const mergeRow = <T extends TableName>(table: T, row: Tables[T]) => applyRemote(table, row as unknown as Row)
+/** Stan wpisu na tym urządzeniu: czeka na wysłanie, odrzucony albo już na serwerze. */
+export const sendState = (id: string): 'czeka' | 'blad' | 'wyslane' => { const o = outbox.find((x) => x.rowId === id); return !o ? 'wyslane' : o.error ? 'blad' : 'czeka' }
 export const useSync = () => useSyncExternalStore((cb) => { syncListeners.add(cb); return () => syncListeners.delete(cb) }, () => sync)
 
 /** Zwraca licznik, który zmienia się po każdej zmianie podanych tabel (z małym opóźnieniem). */
