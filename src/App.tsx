@@ -1,5 +1,5 @@
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, Bot, Building2, CalendarRange, CheckCircle2, ClipboardList, CloudOff, FileSignature, FileText, FolderKanban, LayoutDashboard, LogOut, Map as MapIcon, Menu, MessageCircle, MessagesSquare, Plus, ReceiptText, RefreshCw, Settings, ShieldCheck, TriangleAlert, Users, X, KeyRound, Bell, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Bot, Building2, CalendarRange, CheckCircle2, ClipboardList, CloudOff, EyeOff, FileSignature, FileText, FolderKanban, LayoutDashboard, LogOut, Map as MapIcon, Menu, MessageCircle, MessagesSquare, Plus, ReceiptText, RefreshCw, Settings, ShieldCheck, TriangleAlert, Users, X, KeyRound, Bell, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authorName, onScreen, roomName, snippet, sumUnread, useRooms } from './lib/chat'
 import { fmtTime } from './lib/dates'
@@ -23,6 +23,7 @@ const InvoicesPage = lazy(() => import('./pages/invoices').then((m) => ({ defaul
 const DecisionsPage = lazy(() => import('./pages/decisions').then((m) => ({ default: m.DecisionsPage })))
 const DocumentsPage = lazy(() => import('./pages/documents').then((m) => ({ default: m.DocumentsPage })))
 const TeamPage = lazy(() => import('./pages/team').then((m) => ({ default: m.TeamPage })))
+const AnonymizerPage = lazy(() => import('./pages/anonymizer').then((m) => ({ default: m.AnonymizerPage })))
 const ChatPage = lazy(() => import('./pages/chat').then((m) => ({ default: m.ChatPage })))
 const AiPage = lazy(() => import('./pages/ai').then((m) => ({ default: m.AiPage })))
 
@@ -61,11 +62,11 @@ function Signed({ uid }: { uid: string }) {
   return <MeContext.Provider value={me}><Shell /></MeContext.Provider>
 }
 
-interface Item { path: string; label: string; icon: LucideIcon; mod?: ModuleKey; admin?: boolean }
+interface Item { path: string; label: string; icon: LucideIcon; mod?: ModuleKey; admin?: boolean; edit?: boolean } // edit: tylko dla osób z prawem zmian w module
 const ITEMS: Item[] = [
   { path: 'pulpit', label: 'Pulpit', icon: LayoutDashboard }, { path: 'rysunki', label: 'Rysunki', icon: MapIcon, mod: 'rysunki' }, { path: 'sprawy', label: 'Sprawy', icon: ClipboardList, mod: 'sprawy' }, { path: 'rozmowy', label: 'Rozmowy', icon: MessageCircle, mod: 'rozmowy' }, { path: 'alerty', label: 'Alerty i ryzyka', icon: TriangleAlert, mod: 'ryzyka' },
   { path: 'harmonogram', label: 'Harmonogram i zakres', icon: CalendarRange, mod: 'harmonogram' }, { path: 'umowy', label: 'Umowy i zlecenia', icon: FileSignature, mod: 'umowy' }, { path: 'faktury', label: 'Faktury', icon: ReceiptText, mod: 'faktury' },
-  { path: 'ustalenia', label: 'Ustalenia', icon: MessagesSquare, mod: 'ustalenia' }, { path: 'dokumenty', label: 'Dokumenty', icon: FileText, mod: 'dokumenty' }, { path: 'ai', label: 'Asystent AI', icon: Bot, admin: true }, { path: 'ustawienia', label: 'Ustawienia projektu', icon: Settings, admin: true },
+  { path: 'ustalenia', label: 'Ustalenia', icon: MessagesSquare, mod: 'ustalenia' }, { path: 'dokumenty', label: 'Dokumenty', icon: FileText, mod: 'dokumenty' }, { path: 'anonimizator', label: 'Anonimizator', icon: EyeOff, mod: 'dokumenty', edit: true }, { path: 'ai', label: 'Asystent AI', icon: Bot, admin: true }, { path: 'ustawienia', label: 'Ustawienia projektu', icon: Settings, admin: true },
 ]
 
 function Shell() {
@@ -80,7 +81,7 @@ function Shell() {
   const key = seg.join('/')
   useEffect(() => { setMenu(false); document.querySelector('.main')?.scrollTo(0, 0) }, [seg[0], seg[1], seg[2]]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (inProject) localStorage.setItem('tekkk-projekt', inProject) }, [inProject])
-  const can = (i: Item) => (i.admin ? me.is_admin : !i.mod || lvl(i.mod) > 0)
+  const can = (i: Item) => (i.admin ? me.is_admin : !i.mod || lvl(i.mod) > (i.edit ? 1 : 0))
   const items = project ? ITEMS.filter(can) : []
   const link = (i: Item) => <a key={i.path} className={'nav' + (inProject && mod === i.path ? ' on' : '')} aria-current={inProject && mod === i.path ? 'page' : undefined} href={`#/p/${pid}/${i.path}`}><i.icon />{i.label}{i.path === 'alerty' && alerts > 0 && <span className="cnt hot">{alerts}</span>}{i.path === 'sprawy' && myIssues > 0 && <span className="cnt" title="Przypisane do mnie">{myIssues}</span>}{i.path === 'rozmowy' && unread > 0 && <span className="cnt hot" title="Nieprzeczytane">{unread}</span>}</a>
   const top = (path: string, label: string, I: LucideIcon) => <a className={'nav' + (seg[0] === path || (!path && !seg.length) ? ' on' : '')} href={`#/${path}`}><I />{label}</a>
@@ -102,6 +103,7 @@ function Shell() {
       case 'faktury': return <InvoicesPage {...p} />
       case 'ustalenia': return <DecisionsPage {...p} />
       case 'dokumenty': return <DocumentsPage {...p} />
+      case 'anonimizator': return <AnonymizerPage {...p} />
       case 'ai': return <AiPage {...p} />
       case 'ustawienia': return <ProjectSettings {...p} />
       default: return <Dashboard {...p} />

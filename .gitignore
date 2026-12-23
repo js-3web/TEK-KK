@@ -1,6 +1,8 @@
 node_modules/
 dist/
 public/pdfjs/
+public/anonimizator/*
+!public/anonimizator/model/
 *.local
 .DS_Store
 test-results/

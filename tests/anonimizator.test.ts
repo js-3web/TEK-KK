@@ -1,0 +1,195 @@
+// Sprawdza anonimizator na wymyślonych dokumentach: co musi zniknąć, co musi zostać i czy gotowy plik naprawdę jest czysty.
+import { Document, Header, Packer, Paragraph, TextRun } from 'docx'
+import { init } from '@embedpdf/pdfium'
+import { readFileSync } from 'node:fs'
+import PizZip from 'pizzip'
+import pdfMake from 'pdfmake/build/pdfmake'
+import vfs from 'pdfmake/build/vfs_fonts'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Batch, type Env } from '../src/lib/anon/batch'
+import { EVIDENCE_OFF, presetCats } from '../src/lib/anon/presets'
+import { Detector, dowodOk, nipOk, peselOk, regonOk, scanMissed } from '../src/lib/anon/detect'
+import { Nlp } from '../src/lib/anon/nlp'
+import { makeOcr } from '../src/lib/anon/ocr'
+import { Pdf } from '../src/lib/anon/pdf-read'
+import { PdfOut } from '../src/lib/anon/pdf-write'
+import { fold } from '../src/lib/anon/registry'
+import { OCR, PDFIUM } from '../src/lib/anon/versions'
+import { docxText } from '../src/lib/anon/word'
+
+const ab = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.length) as ArrayBuffer
+const file = (p: string) => ab(readFileSync(p))
+const utf = (s: string) => ab(new TextEncoder().encode(s))
+const text = (d: Uint8Array) => new TextDecoder().decode(d)
+const nlp = new Nlp(file('public/anonimizator/model/pl-md-3.8.0.bin'))
+let pdfium: ReturnType<typeof init> | undefined
+const env: Env = {
+  nlp, ocrJobs: 1, ocr: makeOcr({ langPath: 'node_modules/@tesseract.js-data/pol/4.0.0_best_int' }, 1),
+  pdfium: () => (pdfium ??= init({ wasmBinary: file('node_modules/@embedpdf/pdfium/dist/pdfium.wasm') } as Parameters<typeof init>[0]).then((m) => { m.PDFiumExt_Init(); return m })),
+}
+const batch = async (files: Record<string, ArrayBuffer>, more: Partial<Env> = {}) => { const b = new Batch({ ...env, ...more }); await b.add(Object.entries(files).map(([rel, data]) => ({ rel, data }))); return b }
+const hide = async (t: string, more?: Partial<Env>) => { const b = await batch({ 'a.txt': utf(t) }, more); return { b, out: b.reg.replace(t).text } }
+
+const UMOWA = `UMOWA NR 12/BUD/2026
+zawarta w Bydgoszczy dnia 3 marca 2026 r. pomiędzy:
+Janem Kowalskim, PESEL 44051401359, zam. w Osielsku, ul. Jana Pawła II 15/3, 86-031 Osielsko,
+a firmą Budex Sp. z o.o. z siedzibą w Toruniu, NIP 526-104-08-28, REGON 012345678,
+reprezentowaną przez Annę Nowak-Wiśniewską.
+Wynagrodzenie wynosi 120 000,00 zł brutto. Konto: 61 1090 1014 0000 0712 1981 2874.
+Kontakt: tel. 601 234 567, e-mail jan.kowalski@budex.pl.
+Projektant: mgr inż. Piotr Zieliński, upr. nr KUP/0123/POOK/05.
+Pan Kowalski oświadcza, że posiada prawo do dysponowania nieruchomością.`
+const SECRET = /kowalsk|44051401359|osielsk|budex|526-?104|012345678|wiśniewsk|120 000|1090 1014|601 234|zieliń|KUP\/0123|12\/BUD/i
+
+describe('wykrywanie', () => {
+  it('sumy kontrolne', () => {
+    expect([peselOk('44051401359'), peselOk('44051401358'), nipOk('526-104-08-28'), nipOk('5261040827'), regonOk('012345675'), regonOk('012345678'), dowodOk('ABS123456'), dowodOk('ABS123457')]).toEqual([true, false, true, false, true, false, true, false])
+  })
+  it('ukrywa dane, a zostawia słownictwo budowlane i urzędy', async () => {
+    const { out } = await hide(`OPIS TECHNICZNY
+do Projektu Budowlanego konstrukcji hali magazynowej
+Inwestor: Magnolia Park Europe Sp. z o.o., ul. Lipowa 59, 00-120 Warszawa
+Dokumentacja Geotechniczna opracowana przez Geoprojekt Kraków.
+Mróz nie wpływa na posadowienie. W zimie mróz bywa silny.
+Pod warstwą Nasypu Niekontrolowanego zalegają Piaski Średnie i Gliny Pylaste.
+Kamień łamany i Gruz występują lokalnie. Skarpy zabezpieczyć.
+Dach: dźwigary strunobetonowe, pokrycie Blachą Trapezową T-55.
+Ściany z Płyt Warstwowych, kolor RAL 9006.
+Kierownik budowy
+Projekt Budowlany Konstrukcji
+Zespół Projektowy
+Sprawdzający: mgr inż. Tomasz Lewandowski
+Projektant: mgr inż. Katarzyna Wójcik, tel. 601 234 567
+Wydział Architektury i Budownictwa
+Starostwo Powiatowe w Bydgoszczy
+Z poważaniem
+Adam Kamiński
+`)
+    for (const x of ['Tomasz Lewandowski', 'Katarzyna Wójcik', 'Adam Kamiński', '601 234 567', 'Lipowa 59', '00-120', 'Magnolia Park', 'Bydgoszczy']) expect(out).not.toContain(x)
+    for (const x of ['mróz bywa', 'Blachą Trapezową', 'Płyt Warstwowych', 'Zespół Projektowy', 'Projekt Budowlany Konstrukcji', 'Piaski Średnie', 'Gliny Pylaste', 'Kamień łamany', 'Starostwo Powiatowe w', 'Wydział Architektury']) expect(out).toContain(x)
+  })
+  it('numer uprawnień rozpoznaje w nowym i starym zapisie', () => {
+    const d = new Detector(null), cats = (t: string) => d.detect(t).map((f) => `${f.cat}:${f.value}`)
+    expect(cats('upr. nr KUP/0123/POOK/05')).toEqual(['UPRAWNIENIA:KUP/0123/POOK/05'])
+    expect(cats('nr izby KUP/BO/0123/06')).toEqual(['UPRAWNIENIA:KUP/BO/0123/06'])
+    expect(cats('uprawnienia budowlane w specjalności konstrukcyjno-budowlanej bez ograniczeń nr 123/98')).toEqual(['UPRAWNIENIA:123/98'])
+    expect(cats('upr. bud. GP-I-7342/123/94')).toEqual(['UPRAWNIENIA:GP-I-7342/123/94'])
+    expect(cats('uprawnienia do kierowania 3/4 robót')).toEqual([])
+  })
+  it('nazwisko podobne do słowa z budowy też ukrywa, a samego słowa nie', async () => {
+    const { out } = await hide('Pan Kamiński i Pani Glińska byli na budowie. Pan Belka też.\nPan Inspektor odebrał zbrojenie.\nKamień i Glina\nGliny Pylaste')
+    expect(out).not.toMatch(/Kamińsk|Glińsk|Belka/)
+    for (const x of ['Pan Inspektor', 'Kamień', 'Gliny Pylaste']) expect(out).toContain(x)
+  })
+  it('druga linia obrony znajduje dane, których nikt nie oznaczył', () => {
+    expect(scanMissed('zostało 526-104-08-28 oraz a@b.pl i +48 601 234 567').map((x) => x.cat).sort()).toEqual(['EMAIL', 'NIP', 'TELEFON'])
+  })
+})
+
+describe('znaczniki i decyzje', () => {
+  it('ta sama osoba w każdej odmianie ma jeden znacznik, a zwykłe słowo zostaje', async () => {
+    const { b, out } = await hide('Projektant: Jan Mróz. Pismo przekazano Janowi Mrozowi. Pan Mróz potwierdził, że mróz ustąpił.')
+    expect(out).toContain('że mróz ustąpił')
+    expect(out).not.toMatch(/Mróz|Mroz/)
+    expect(new Set([...b.reg.entries.values()].filter((e) => /^m/.test(e.key.split(' ').at(-1)!)).map((e) => b.reg.token(e))).size).toBeLessThanOrEqual(2)
+    const k = await hide('Inwestor: Jan Kowalski. Kowalskiemu przekazano klucze. Rozmowa z Janem Kowalskim.')
+    expect(k.out).toBe('Inwestor: [OSOBA_1]. [OSOBA_1] przekazano klucze. Rozmowa z [OSOBA_1].')
+  })
+  it('znajduje nazwisko przeniesione do nowego wiersza i sklejone z następnym słowem', async () => {
+    expect(fold('Kowal-\nski').t).toBe('Kowalski')
+    const { out } = await hide('Inwestor: Jan Kowalski.\nOdbiór potwierdził Kowal-\nski bez uwag.\nTekst od Kowalskiegonapisz dalej.')
+    expect(out).not.toMatch(/Kowal/)
+  })
+  it('sama nazwa firmy, bez „Sp. z o.o.”, też znika, także w odmianie', async () => {
+    const { b, out } = await hide('Umowa z Budex Sp. z o.o. oraz Magnolia Park Europe Sp. z o.o.\nKary dla Budexu. BUDEX odpowiada. Uwagi zgłosi Magnolia Park Europe w terminie.')
+    expect(out).not.toMatch(/budex|magnolia/i)
+    expect(b.reg.token(b.reg.entries.get('budexu')!)).toBe(b.reg.token(b.reg.entries.get('budex sp. z o.o')!))
+  })
+  it('odsłonięcie osoby odsłania też samo nazwisko', async () => {
+    const t = 'Inwestor: Jan Kowalski. Pan Kowalski podpisał.', { b } = await hide(t)
+    b.setUser(['jan kowalski'], false)
+    expect(b.reg.replace(t).text).toBe(t)
+  })
+  it('słowniki użytkownika mają pierwszeństwo', async () => {
+    const { out } = await hide('Umowa z firmą Budex Sp. z o.o. dotyczy zadania Srebrny Jeleń.', { lists: { never: ['Budex'], always: ['Srebrny Jeleń'] } })
+    expect(out).toContain('Budex')
+    expect(out).not.toContain('Jeleń')
+  })
+  it('profil do ewidencji zostawia firmę, NIP i kwoty, ale ukrywa ludzi i uprawnienia', async () => {
+    const { b } = await hide(UMOWA)
+    b.setCats(presetCats('ewidencja'))
+    const out = b.reg.replace(UMOWA).text
+    for (const x of ['12/BUD/2026', 'Budex Sp. z o.o', '526-104-08-28', '120 000,00 zł', '3 marca 2026']) expect(out).toContain(x)
+    for (const x of ['Kowalsk', '44051401359', '1090', 'Zieliński', 'KUP/0123', '601 234']) expect(out).not.toContain(x)
+    expect(EVIDENCE_OFF).not.toContain('UPRAWNIENIA')
+  })
+})
+
+describe('całe pliki', () => {
+  const files: Record<string, ArrayBuffer> = {}
+  let b: Batch, r: Awaited<ReturnType<Batch['export']>>
+  let kow = '' // znacznik Jana Kowalskiego
+  const got = (n: string) => r.files.find((f) => f.name === n)!.data
+  beforeAll(async () => {
+    const line = (t: string) => new Paragraph({ children: [...t.matchAll(/.{1,7}/g)].map((m, i) => new TextRun({ text: m[0], bold: i % 2 === 0 })) }) // tekst pocięty na kawałki jak w prawdziwym Wordzie
+    files['Umowa Kowalski.docx'] = await Packer.toArrayBuffer(new Document({ creator: 'Jan Kowalski', title: 'Umowa Budex', sections: [{ headers: { default: new Header({ children: [line('Budex Sp. z o.o., tel. 601 234 567')] }) }, children: UMOWA.split('\n').map(line) }] }))
+    pdfMake.vfs = vfs
+    const pdf = await new Promise<Uint8Array>((ok, bad) => { const d = pdfMake.createPdf({ info: { author: 'Jan Kowalski' }, content: UMOWA.split('\n').map((t) => ({ text: t, fontSize: 11 })) } as never) as unknown as { getBuffer: (f?: (b: Uint8Array) => void) => Promise<Uint8Array> | undefined }; try { const p = d.getBuffer(ok); p?.then(ok, bad) } catch (e) { bad(e) } })
+    files['12-BUD-2026.pdf'] = ab(pdf)
+    // skan: ta sama strona jako sam obraz, bez tekstu
+    const src = new Pdf(await env.pdfium(), files['12-BUD-2026.pdf']), t = src.text(0), g = src.render(0, 200), o = new PdfOut()
+    await o.start(); await o.page(t.w, t.h, g.px, g.w, g.h, []); src.close()
+    files['skan.pdf'] = ab(o.end())
+    files['mail.eml'] = utf(['From: Jan Kowalski <jan.kowalski@budex.pl>', 'To: biuro@example.com', 'Subject: Umowa Kowalski', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=G', '', '--G', 'Content-Type: text/plain; charset=utf-8', '', 'Prosze o kontakt. Jan Kowalski, tel. 601 234 567', '--G', 'Content-Type: text/plain; name="notatka Kowalski.txt"', 'Content-Disposition: attachment; filename="notatka Kowalski.txt"', '', 'Dzwonil Jan Kowalski z Budex Sp. z o.o.', '--G--', ''].join('\r\n'))
+    files['rysunek.dwg'] = utf('AC1027')
+    files['zepsuty.pdf'] = utf('to nie jest pdf')
+    b = await batch(files); r = await b.export({ noImages: false, txt: true })
+    kow = b.reg.token(b.reg.entries.get('jan kowalski')!)
+  }, 90_000)
+
+  it('nic, co miało zniknąć, nie zostało w żadnym pliku, nazwie ani raporcie', async () => {
+    const m = await env.pdfium()
+    for (const f of r.files) {
+      expect(f.name).not.toMatch(SECRET)
+      let t = ''
+      if (f.name.endsWith('.pdf')) { const p = new Pdf(m, ab(f.data)); t = Array.from({ length: p.pages }, (_, i) => p.text(i).text).join('\n') + p.meta().join(); p.close() }
+      else if (f.name.endsWith('.docx')) t = docxText(f.data) + Object.values(new PizZip(f.data).files).filter((x) => /xml|rels/.test(x.name)).map((x) => x.asText().replace(/<[^>]+>/g, '')).join('')
+      else t = text(f.data)
+      expect(t.replace(/\s+/g, ' '), f.name).not.toMatch(SECRET)
+      expect(t, f.name).toMatch(/\[[A-Z_]+_\d+\]/)
+    }
+    expect(r.report).not.toMatch(SECRET)
+  })
+  it('nazwy, liczba plików i powody braku kopii się zgadzają', () => {
+    expect(r.files.map((f) => f.name)).toEqual(expect.arrayContaining([`Umowa ${kow}.docx`, '[NR_DOKUMENTU_1].pdf', 'skan.pdf', 'mail.txt', `mail__zal_notatka ${kow}.txt`]))
+    expect(r.state.docs.find((d) => d.rel === 'zepsuty.pdf')!.out!.status).toBe('BŁĄD')
+    expect(r.state.skipped.map((s) => s.rel)).toEqual(['rysunek.dwg'])
+  })
+  it('klucz pozwala odtworzyć dane, a w paczce go nie ma', () => {
+    expect(r.key).toContain(`"${kow}";"Osoba";"Jan Kowalski"`)
+    expect(r.files.some((f) => /klucz/i.test(f.name) || text(f.data).includes('Jan Kowalski'))).toBe(false)
+  })
+  it('strona PDF jest obrazem z czarnymi polami, a jej tekst da się zaznaczyć', async () => {
+    const p = new Pdf(await env.pdfium(), ab(got('[NR_DOKUMENTU_1].pdf'))), t = p.text(0).text, g = p.render(0, 100)
+    p.close()
+    expect(t).toContain('PESEL [PESEL_1]')
+    expect(t).toContain('prawo do dysponowania')
+    let black = 0
+    for (let i = 0; i < g.px.length; i += 4) if (g.px[i] < 20) black++
+    expect(black / (g.w * g.h)).toBeGreaterThan(0.01)
+  })
+  it('zasłonięty prostokąt usuwa też tekst pod spodem', async () => {
+    const x = await batch({ 'a.pdf': files['12-BUD-2026.pdf'] })
+    const { w, h } = { w: 595, h: 842 }
+    x.addMask('d1', 0, [0, 0, w, h])
+    const out = await x.export({ noImages: false, txt: true })
+    expect(text(out.files.find((f) => f.name.endsWith('.txt'))!.data)).not.toContain('dysponowania')
+  })
+})
+
+it('wersje silników zgadzają się z zainstalowanymi', () => {
+  const v = (p: string) => (JSON.parse(readFileSync(p, 'utf8')) as { version: string }).version
+
+  expect(v('node_modules/@embedpdf/pdfium/package.json')).toBe(PDFIUM)
+  expect(v('node_modules/tesseract.js-core/package.json')).toBe(OCR)
+})

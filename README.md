@@ -32,9 +32,37 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 - **Zestawienia faktur**: Faktury, przyciski „Excel” i „PDF”. Plik zawiera to, co widać na liście po ustawieniu filtrów (`src/lib/statements.ts`).
 - **Rozliczenie podwykonawców**: Faktury, zakładka „Podwykonawcy”. Umowa z aneksami, faktury po kolei, ile zostało w zł i w % (`src/lib/settle.ts`).
 - **Umowy, firmy i ustalenia z plików**: przycisk „Z plików przez Claude” albo pliki wrzucone prosto do rozmowy z Claude. Wpisy czekają na zatwierdzenie.
+- **Anonimizator**: ukrywa dane w PDF, skanach, Wordzie i mailach, zanim trafią do aplikacji i do Claude. Opis niżej.
 - **Rozmowy**: komunikator projektu. „Ogólna” jest dla wszystkich z dostępem do modułu, „Nowa rozmowa” dla wybranych osób. Pod plusem są zdjęcia (zmniejszają się same), pliki, notatki i odnośniki do rysunków, spraw czy umów. Kto nie ma dostępu do elementu, zobaczy tylko, że jest tam odnośnik. Z wiadomości zrobisz sprawę lub ustalenie (menu z trzema kropkami).
 - **Powiadomienia**: kliknij swoje nazwisko w menu, „Włącz na tym urządzeniu”, potem „Wyślij próbne”. Robi się to osobno na każdym telefonie i komputerze. Na iPhonie najpierw dodaj aplikację do ekranu początkowego (iOS 16.4 lub nowszy).
 - **AI**: Asystent AI, Nowe zadanie, potem „Kopiuj polecenie dla Claude”. Szczegóły w [docs/CLAUDE_KOLEJKA.md](docs/CLAUDE_KOLEJKA.md).
+
+## Anonimizator
+
+Kolejność pracy: wybierz pliki, przejrzyj znalezione dane, zasłoń prostokątem podpisy i pieczątki, „Zapisz i sprawdź”, pobierz klucz, a potem „Przekaż Claude” albo „Dodaj do Dokumentów”.
+
+**Dlaczego oryginał nie wychodzi z komputera?** Zwykle strona wysyła plik na serwer i tam coś się z nim dzieje. Tu jest odwrotnie: to program przyjeżdża do pliku. Przeglądarka pobiera raz około 25 MB (model języka, czytnik PDF, czytnik skanów) i dalej liczy sama. Kod jest w `src/lib/anon/`:
+
+| Plik | Co robi |
+|---|---|
+| `detect.ts` | reguły: PESEL, NIP i REGON z sumą kontrolną, konta, kwoty, numery umów, adresy, uprawnienia |
+| `nlp.ts` | model języka polskiego: rozpoznaje osoby, firmy i miejscowości z sensu zdania |
+| `registry.ts` | pilnuje, żeby „Kowalski” i „Kowalskiemu” dostali ten sam znacznik, np. `[OSOBA_1]` |
+| `pdf-read.ts`, `ocr.ts`, `word.ts`, `mail.ts` | odczyt plików, także skanów |
+| `pdf-write.ts` | nowy PDF: strona jest obrazem z czarnymi polami, więc pod czernią nie ma już tekstu |
+| `batch.ts` | cała paczka oraz kontrola: czyta gotowy plik jeszcze raz i nie odda go, jeśli coś zostało |
+
+**Klucz** to tabela „znacznik, prawdziwa wartość”. Aplikacja go nie wysyła i nie dokłada do paczki. Bez niego nie odczytasz później, kim jest `[OSOBA_1]`. Przechowuj go z oryginałami.
+
+O czym pamiętać:
+
+- Model myli się mniej więcej co szóstą nazwę (skuteczność 83% według autorów). Reguły i kontrola łapią większość reszty, ale przegląd przed zapisem jest konieczny.
+- Podpisów, pieczątek, logo i zdjęć program nie czyta. Zasłoń je prostokątem albo zaznacz „Usuń obrazy”.
+- To pseudonimizacja (art. 4 pkt 5 RODO), a nie anonimizacja. Dla Ciebie, bo masz klucz i oryginały, pliki nadal zawierają dane osobowe (motyw 26 RODO) i obowiązki z RODO nie znikają. Jak patrzeć na odbiorcę bez klucza, wyjaśnia wyrok TSUE C-413/23 P z 4 września 2025 r.
+- Nie obsługuje .doc, .xlsx, .msg i samych zdjęć. Taki plik wydrukuj do PDF albo zapisz jako .docx lub .eml.
+- „Nowa paczka” i zamknięcie karty kasują wszystko z pamięci przeglądarki. Słowniki zostają na urządzeniu.
+
+**Licencje.** Model języka jest na licencji GNU GPL 3.0, dlatego obok niego leży jej treść i opis zmian (`public/anonimizator/model/`). Dopóki kod jest jawny, to nie przeszkadza. Gdybyś chciał sprzedawać aplikację z zamkniętym kodem, najpierw zapytaj prawnika albo wymień model. PDFium i Tesseract mają licencje, które na to pozwalają.
 
 ## Jak dochodzi powiadomienie
 
@@ -65,7 +93,7 @@ Klucz do podpisywania powiadomień funkcja tworzy sama przy pierwszym użyciu i 
 ```bash
 npm install
 npm run dev            # praca na komputerze
-npm test               # rachunki, faktury KSeF, DXF, harmonogram
+npm test               # rachunki, faktury KSeF, DXF, harmonogram, anonimizator
 npm run build          # wersja do publikacji w folderze dist
 npx supabase start     # lokalna kopia serwera (wymaga Dockera)
 npm run test:serwer    # testy uprawnień, wyłącznie na lokalnej kopii
