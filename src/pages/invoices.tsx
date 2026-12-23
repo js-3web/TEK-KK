@@ -8,10 +8,11 @@ import { digits, matchInvoice, normNumber, parseKsef, type Match, type ParsedInv
 import { DIRECTIONS, INVOICE_STATUS } from '../lib/labels'
 import { useLevel, useMe } from '../lib/session'
 import { getRows, insert, remove, removeMany, saveMany, update, useRow, useRows } from '../lib/store'
-import type { AccountingRow, Invoice } from '../lib/types'
+import type { AccountingRow, Contract, Invoice } from '../lib/types'
 import { ImportWizard } from '../ui/importwizard'
 import { Area, Badge, Chips, confirmAsk, DateIn, Drop, Empty, F, FormModal, go, hits, Num, plural, Sel, Tabs, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
 import { contractName } from './contracts'
+import { SettlementView } from './settlement'
 
 const TONE: Record<Invoice['status'], Tone> = { do_sprawdzenia: 'warn', zgodna: 'ok', rozbieznosc: 'crit' }
 const party = (i: Pick<Invoice, 'direction' | 'seller_name' | 'buyer_name'>) => (i.direction === 'koszt' ? i.seller_name : i.buyer_name) ?? ''
@@ -19,15 +20,15 @@ const monthName = (p: string) => `${MONTHS[Number(p.slice(5, 7)) - 1]} ${p.slice
 
 export function InvoicesPage({ projectId }: { projectId: string }) {
   const me = useMe(), { seg } = useRoute(), lvl = useLevel(projectId)
-  const [tab, setTab] = useStored<'faktury' | 'plan' | 'ksiegowosc'>('faktury-widok', 'faktury')
-  const open = useRow('invoices', seg[3]), [xml, setXml] = useState(false), [add, setAdd] = useState(false)
+  const [stored, setTab] = useStored<'umowy' | 'faktury' | 'plan' | 'ksiegowosc'>('faktury-uklad', 'umowy'), sees = lvl('umowy') > 0, tab = stored === 'umowy' && !sees ? 'faktury' : stored
+  const open = useRow('invoices', seg[3]), [xml, setXml] = useState(false), [add, setAdd] = useState<{ contract?: Contract } | null>(null)
   return <>
-    <div className="head"><h1>Faktury</h1>{lvl('faktury') === 2 && tab === 'faktury' && <><button className="btn" onClick={() => setAdd(true)}><Plus />Wpisz ręcznie</button><button className="btn pri" onClick={() => setXml(true)}><FileUp />Wczytaj z KSeF</button></>}</div>
-    <Tabs v={tab} set={setTab} items={[['faktury', 'Ewidencja'], ['plan', 'Plan transz'], me.is_admin && ['ksiegowosc', 'Porównanie z księgowością']]} />
-    {tab === 'plan' ? <PlanView projectId={projectId} /> : tab === 'ksiegowosc' && me.is_admin ? <Compare /> : <InvoiceList projectId={projectId} />}
+    <div className="head"><h1>Faktury</h1>{lvl('faktury') === 2 && (tab === 'faktury' || tab === 'umowy') && <><button className="btn" onClick={() => setAdd({})}><Plus />Wpisz ręcznie</button><button className="btn pri" onClick={() => setXml(true)}><FileUp />Wczytaj z KSeF</button></>}</div>
+    <Tabs v={tab} set={setTab} items={[sees && ['umowy', 'Podwykonawcy'], ['faktury', 'Lista faktur'], ['plan', 'Plan transz'], me.is_admin && ['ksiegowosc', 'Porównanie z księgowością']]} />
+    {tab === 'umowy' ? <SettlementView projectId={projectId} onAdd={(contract) => setAdd({ contract })} /> : tab === 'plan' ? <PlanView projectId={projectId} /> : tab === 'ksiegowosc' && me.is_admin ? <Compare /> : <InvoiceList projectId={projectId} />}
     {open && <InvoiceForm key={open.id} projectId={projectId} inv={open} readOnly={lvl('faktury') < 2} onClose={() => go(`p/${projectId}/faktury`)} />}
     {xml && <ImportXml projectId={projectId} onClose={() => setXml(false)} />}
-    {add && <InvoiceForm projectId={projectId} onClose={() => setAdd(false)} />}
+    {add && <InvoiceForm projectId={projectId} contract={add.contract} onClose={() => setAdd(null)} />}
   </>
 }
 
@@ -97,12 +98,13 @@ function ImportXml({ projectId, onClose }: { projectId: string; onClose: () => v
   )
 }
 
-function InvoiceForm({ projectId, inv, readOnly, onClose }: { projectId: string; inv?: Invoice; readOnly?: boolean; onClose: () => void }) {
+function InvoiceForm({ projectId, inv, contract, readOnly, onClose }: { projectId: string; inv?: Invoice; contract?: Contract; readOnly?: boolean; onClose: () => void }) {
   const me = useMe(), contracts = useRows('contracts', (c) => c.project_id === projectId && c.kind !== 'aneks', [projectId]), companies = useRows('companies'), plan = useRows('payment_plan', (p) => p.project_id === projectId, [projectId]), projects = useRows('projects')
-  const [v, set] = useForm<Partial<Invoice>>(inv ?? { direction: 'koszt', number: '', issue_date: today(), due_date: null, net: null, vat: null, gross: null, contract_id: null, status: 'do_sprawdzenia', kind: 'VAT', currency: 'PLN', source: 'reczna', seller_name: null, seller_nip: null, buyer_name: null, buyer_nip: null, note: null, project_id: projectId })
+  const fromContract = (c?: Contract): Partial<Invoice> => { if (!c) return {}; const k = companies.find((x) => x.id === c.company_id), who = { name: k?.name ?? null, nip: k?.nip ?? null }; return { contract_id: c.id, direction: c.direction, currency: c.currency, ...(c.direction === 'koszt' ? { seller_name: who.name, seller_nip: who.nip } : { buyer_name: who.name, buyer_nip: who.nip }) } }
+  const [v, set] = useForm<Partial<Invoice>>(inv ?? { direction: 'koszt', number: '', issue_date: today(), due_date: null, net: null, vat: null, gross: null, contract_id: null, status: 'do_sprawdzenia', kind: 'VAT', currency: 'PLN', source: 'reczna', seller_name: null, seller_nip: null, buyer_name: null, buyer_nip: null, note: null, project_id: projectId, ...fromContract(contract) })
   const linked = plan.find((p) => p.invoice_id === inv?.id), [planId, setPlanId] = useState(linked?.id ?? '')
   const net = (n: number | null) => set(n === null ? { net: n } : { net: n, vat: Math.round(n * 23) / 100, gross: Math.round(n * 123) / 100 })
-  const pickContract = (id: string) => { const c = contracts.find((x) => x.id === id), k = companies.find((x) => x.id === c?.company_id); setPlanId(''); set({ contract_id: id || null, ...(c && !inv ? { direction: c.direction, ...(c.direction === 'koszt' ? { seller_name: k?.name ?? null, seller_nip: k?.nip ?? null } : { buyer_name: k?.name ?? null, buyer_nip: k?.nip ?? null }) } : {}) }) }
+  const pickContract = (id: string) => { setPlanId(''); set({ contract_id: id || null, ...(inv ? {} : fromContract(contracts.find((x) => x.id === id))) }) }
   const side = v.direction === 'koszt' ? 'seller' : 'buyer'
   const save = () => {
     if (!v.number?.trim()) throw new Error('Wpisz numer faktury')

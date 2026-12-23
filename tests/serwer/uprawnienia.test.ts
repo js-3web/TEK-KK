@@ -250,6 +250,25 @@ describe('logowania, blokada konta, Claude', () => {
     expect(await count('inz', 'issues')).toBe(0)
     expect((await fresh().auth.signInWithPassword({ email: mail('inz'), password: pass })).error).toBeTruthy()
   })
+  test('pliki dla Claude widzi tylko admin, a po podpięciu do umowy także ten, kto widzi umowy', async () => {
+    const path = `${P}/ai/${randomUUID()}/umowa.pdf`, job = (await ins('admin', 'ai_jobs', { project_id: P, kind: 'umowy_pliki', title: 'Umowy z plików' })).data
+    expect((await upload('kb', `${P}/ai/${randomUUID()}/x.pdf`)).error).toBeTruthy()
+    expect((await upload('admin', path)).error).toBeNull()
+    expect((await ins('admin', 'attachments', { project_id: P, parent_type: 'zadanie_ai', parent_id: job.id, file_path: path, file_name: 'umowa.pdf' })).error).toBeNull()
+    expect((await ins('prezes', 'attachments', { project_id: P, parent_type: 'zadanie_ai', parent_id: job.id, file_path: path, file_name: 'cudze.pdf' })).error).toBeTruthy()
+    expect(await canRead('admin', path)).toBe(true); expect(await canRead('prezes', path)).toBe(false); expect(await canRead('kb', path)).toBe(false)
+    // tak zapisuje Claude (docs/CLAUDE_KOLEJKA.md)
+    const firm = sql(`insert into companies(name, nip, source, confirmed, created_by) values ('Firma z pliku', '5250000000', 'ai', false, '${id.admin}') returning id`).split('\n')[0]
+    const k = sql(`insert into contracts(project_id, company_id, number, subject, value_net, status, source, confirmed, created_by) values ('${P}', '${firm}', 'U/AI', 'Dach', 100, 'podpisana', 'ai', false, '${id.admin}') returning id`).split('\n')[0]
+    sql(`insert into attachments(project_id, parent_type, parent_id, file_path, file_name, mime, size, created_by) select project_id, 'umowa', '${k}', file_path, file_name, mime, size, created_by from attachments where parent_type = 'zadanie_ai' and parent_id = '${job.id}'`)
+    expect(await canRead('prezes', path)).toBe(true); expect(await canRead('kb', path)).toBe(false)
+    // niezatwierdzona umowa: jeden alert „do sprawdzenia”, bez alertów o pieniądzach
+    await ins('admin', 'invoices', { project_id: P, direction: 'koszt', number: 'F/AI', net: 500, gross: 615, contract_id: k })
+    const keys = async () => ((await c.admin.rpc('project_alerts', { p: P })).data as { key: string }[]).map((a) => a.key)
+    expect(await keys()).toContain('ai_umowy'); expect((await keys()).filter((x) => x.includes(k))).toEqual([])
+    expect((await c.admin.from('contracts').update({ confirmed: true }).eq('id', k)).error).toBeNull()
+    expect(await keys()).not.toContain('ai_umowy'); expect((await keys()).some((x) => x.startsWith('ponad_umowe') && x.includes(k))).toBe(true)
+  })
   test('przepustka do pliku działa raz i nie zastąpi innego trybu', async () => {
     const path = `${P}/dokumenty/${randomUUID()}/ai.txt`
     const w = sql(`select private.ai_grant('${path}','write')`)

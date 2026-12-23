@@ -18,7 +18,7 @@ export function openAlert(projectId: string, a: AlertRow) {
   const plan = a.ref_table === 'payment_plan' ? getRows('payment_plan').find((p) => p.id === a.ref_id) : null
   if (a.ref_table === 'scope_items') go(`p/${projectId}/harmonogram${a.ref_id ? '/' + a.ref_id : ''}`)
   else if (a.ref_table === 'schedule_tasks') { localStorage.setItem('tekkk-harmonogram-widok', 'wykres'); go(`p/${projectId}/harmonogram`) }
-  else if (a.ref_table === 'contracts') go(`p/${projectId}/umowy/${a.ref_id}`)
+  else if (a.ref_table === 'contracts') go(`p/${projectId}/umowy/${a.ref_id ?? ''}`)
   else if (plan) go(`p/${projectId}/umowy/${plan.contract_id}`)
   else if (a.ref_table === 'invoices') go(`p/${projectId}/faktury/${a.ref_id}`)
   else if (a.ref_table === 'issues') { const i = getRows('issues').find((x) => x.id === a.ref_id); go(i?.kind === 'ryzyko' ? `p/${projectId}/alerty/${a.ref_id}` : `p/${projectId}/sprawy/${a.ref_id}`) }

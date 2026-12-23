@@ -1,6 +1,7 @@
 # Instrukcja dla Claude: kolejka zadań w TEK-KK
 
-Ten plik czyta Claude, gdy Jarek wklei polecenie „Wykonaj zadania z kolejki aplikacji TEK-KK”.
+Ten plik czyta Claude, gdy Jarek wklei polecenie „Wykonaj zadania z kolejki aplikacji TEK-KK”
+albo gdy wrzuci pliki prosto do rozmowy (umowy, firmy, ustalenia, patrz niżej).
 Claude pracuje na tej samej bazie co aplikacja, przez łącznik Supabase (projekt `TEK-KK`, ref `jwdifhibywgizoiuwidt`).
 
 ## Zasady
@@ -39,6 +40,8 @@ left join file_texts t on t.file_path = v.file_path where d.project_id = '…';
 -- rysunki, obowiązujące rewizje
 select d.number, d.title, d.branch, r.rev, r.file_path from drawings d
 join drawing_revisions r on r.id = d.current_revision_id where d.project_id = '…' and not d.archived;
+-- pliki dołączone do zadania z kolejki (kind: ustalenia, umowy_pliki, kontrahenci i inne)
+select file_name, file_path, mime from attachments where parent_type = 'zadanie_ai' and parent_id = 'ID_ZADANIA';
 -- załączniki ustalenia
 select file_name, file_path from attachments where parent_type = 'ustalenie' and parent_id = '…';
 ```
@@ -58,13 +61,39 @@ select private.ai_grant('ŚCIEŻKA_PLIKU', 'write');  -- zapis nowego pliku
 | Zadanie (`kind`) | Gdzie | Na co uważać |
 |---|---|---|
 | `zakres` | `scope_items` | `source = 'ai'`, `confirmed = false`, `status = 'do_policzenia'`. Źródło (dokument, strona) i wątpliwości w `note`. Nie dubluj istniejących pozycji. Powiąż z zadaniem harmonogramu (`task_id`) tylko, gdy pasuje wprost. |
-| `ustalenia` | `decisions` | Jeden wiersz na jedno ustalenie, `status = 'do_potwierdzenia'`, data zdarzenia w `happened_on`. Zadania z terminem dodaj jako `issues` (`kind = 'zadanie'`). Wpis źródłowy: `ai_state = 'gotowe'`. |
+| `umowy_pliki` | `contracts`, `companies`, `payment_plan`, `attachments` | Umowy odczytane z plików, patrz „Umowy i firmy z plików”. |
+| `kontrahenci` | `companies` | Firmy odczytane z plików, patrz „Umowy i firmy z plików”. |
+| `ustalenia` | `decisions` | Jeden wiersz na jedno ustalenie, `status = 'do_potwierdzenia'`, data zdarzenia w `happened_on`. Zadania z terminem dodaj jako `issues` (`kind = 'zadanie'`). Jeżeli zadanie wskazuje wpis źródłowy (`ref_type = 'ustalenie'`), ustaw w nim `ai_state = 'gotowe'`. Pliki z zadania podepnij do każdego ustalenia, które z nich wynika. |
 | `rewizja` | `issues` | Zmiany z wpływem na zakres, koszt lub termin: `kind = 'zakres'`, wypełnij `drawing_id` i `revision_id`. |
 | `ryzyka` | `issues` | `kind = 'ryzyko'`, `probability` i `impact` od 1 do 5, `weight` od 1 do 4, źródło w `description`. |
 | `umowa` | plik + `attachments` | Wzór jest w `contract_templates`. Gotowy plik dodaj jako załącznik umowy (`parent_type = 'umowa'`). Nie zmieniaj statusu umowy. |
 | `inne` | według polecenia | Wynik tekstowy może zostać w `ai_jobs.result`. |
 
 `created_by` ustaw na autora zadania (`ai_jobs.created_by`), numer sprawy nada baza.
+
+## Umowy i firmy z plików
+
+Wpis z pliku jest propozycją. Dopóki Jarek go nie zatwierdzi w aplikacji, umowa nie wchodzi do rozliczeń ani alertów. Dlatego zawsze `source = 'ai'` i `confirmed = false`.
+
+1. Firma: szukaj po NIP (same cyfry), a gdy go nie ma, po nazwie. Istniejącej nie zmieniaj. Różnice, na przykład nowy adres, opisz w wyniku zadania. Brakującą dodaj z danymi z dokumentu: `name`, `nip`, `address`, `representative` (kto podpisuje), `contact_person`, `email`, `phone`, `branch`. W `note` podaj, z którego pliku pochodzą.
+2. Umowa: `kind` (`umowa`, `zlecenie`, `aneks`), `direction` (`koszt` dla podwykonawców, `przychod` dla inwestora), `number`, `subject`, `branch`, `value_net` (zawsze netto), `vat_rate`, `currency`, `start_date`, `end_date`, `signed_date`, `retention_pct`, `payment_days`. Sprawdź, czy umowy o tym numerze i kontrahencie już nie ma.
+3. Aneks wskazuje umowę w `parent_id`, a jego `value_net` to zmiana wartości, nie nowa wartość całej umowy. Gdy dokument podaje tylko nową wartość, policz różnicę i napisz o tym w `note`.
+4. Status `podpisana` wpisz tylko wtedy, gdy w pliku widać podpisy obu stron. W innym przypadku `w_przygotowaniu`, z wyjaśnieniem w `note`.
+5. W `note` podaj strony, z których wzięto kwotę i terminy, oraz wszystko, co niejasne. Pole, którego nie ma w dokumencie, zostaje puste.
+6. Transze dodaj do `payment_plan` tylko wtedy, gdy umowa podaje kwoty i daty.
+7. Plik umowy podepnij do nowego wpisu: drugi wiersz w `attachments` z tym samym `file_path`, `parent_type = 'umowa'`, `parent_id` umowy.
+
+```sql
+insert into attachments(project_id, parent_type, parent_id, file_path, file_name, mime, size, created_by)
+select project_id, 'umowa', 'ID_UMOWY', file_path, file_name, mime, size, created_by
+from attachments where parent_type = 'zadanie_ai' and parent_id = 'ID_ZADANIA' and file_name = '…';
+```
+
+## Gdy Jarek wrzuci pliki prosto do rozmowy
+
+Nie trzeba zadania w kolejce. Ustal projekt (gdy w bazie jest jeden, to ten), odczytaj pliki i zapisz wpisy według tych samych zasad. `created_by` to konto administratora.
+Każdy plik źródłowy wyślij też do aplikacji: `private.ai_grant('<project_id>/umowy/<nowy uuid>/<nazwa>', 'write')`, potem `PUT` z nagłówkiem `Content-Type`, a na koniec wiersz w `attachments`. Dla ustaleń moduł w ścieżce to `ustalenia` i `parent_type = 'ustalenie'`. W nazwie pliku używaj liter bez polskich znaków, cyfr, kropki i myślnika, a oryginalną nazwę wpisz w `file_name`.
+Na końcu napisz, co dodano, czego nie dało się odczytać i co Jarek ma sprawdzić.
 
 ## Przegląd bieżący
 

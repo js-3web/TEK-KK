@@ -1,4 +1,4 @@
-import { Download, FileUp, Image, Mail, Mic, Paperclip, Phone, Plus, ScrollText, Sparkles, Trash2, Users, FileText, type LucideIcon } from 'lucide-react'
+import { CheckCircle2, Download, FileUp, Image, Mail, Mic, Paperclip, Phone, Plus, ScrollText, Sparkles, Trash2, Users, FileText, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { exportCsv } from '../lib/csv'
 import { fmt, MONTHS, today } from '../lib/dates'
@@ -7,21 +7,23 @@ import { DECISION_SOURCES, DECISION_STATUS } from '../lib/labels'
 import { personName, useLevel, useMe } from '../lib/session'
 import { insert, remove, update, useRow, useRows } from '../lib/store'
 import type { Decision, DecisionSource } from '../lib/types'
+import { AiJobForm } from '../ui/aijob'
 import { addAttachments, Attachments, isImage } from '../ui/files'
-import { Area, Badge, confirmAsk, DateIn, Drop, Empty, F, FormModal, go, hits, Modal, Sel, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
+import { Area, Badge, confirmAsk, DateIn, Drop, Empty, F, FormModal, go, hits, Modal, plural, Sel, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
 
 const ICON: Record<DecisionSource, LucideIcon> = { mail: Mail, spotkanie: Users, telefon: Phone, pismo: ScrollText, zdjecie: Image, audio: Mic, dokument: FileText, inne: FileText }
 const TONE: Record<Decision['status'], Tone> = { obowiazuje: 'ok', do_potwierdzenia: 'warn', nieaktualne: '' }
 
 export function DecisionsPage({ projectId }: { projectId: string }) {
-  const { seg } = useRoute(), lvl = useLevel(projectId), edit = lvl('ustalenia') === 2
+  const me = useMe(), { seg } = useRoute(), lvl = useLevel(projectId), edit = lvl('ustalenia') === 2
   const all = useRows('decisions', (d) => d.project_id === projectId, [projectId]), files = useRows('attachments', (a) => a.parent_type === 'ustalenie')
-  const [text, setText] = useState(''), [src, setSrc] = useState(''), [st, setSt] = useState(''), [order, setOrder] = useStored<string>('ustalenia-kolejnosc', 'nowe'), [add, setAdd] = useState(false)
+  const [text, setText] = useState(''), [src, setSrc] = useState(''), [st, setSt] = useState(''), [order, setOrder] = useStored<string>('ustalenia-kolejnosc', 'nowe'), [add, setAdd] = useState(false), [ai, setAi] = useState(false)
   const rows = all.filter((d) => (!src || d.source === src) && (!st || d.status === st) && (!text || hits(text, d.title, d.content, d.participants, d.num))).sort((a, b) => { const k = (d: Decision) => `${d.happened_on}${d.happened_at ?? '99'}${d.created_at}`; return order === 'nowe' ? k(b).localeCompare(k(a)) : k(a).localeCompare(k(b)) })
-  const months = [...new Set(rows.map((d) => d.happened_on.slice(0, 7)))]
+  const months = [...new Set(rows.map((d) => d.happened_on.slice(0, 7)))], waiting = all.filter((d) => d.status === 'do_potwierdzenia')
   const csv = () => exportCsv(`ustalenia_${today()}.csv`, ['Nr', 'Data', 'Godzina', 'Ustalenie', 'Treść', 'Źródło', 'Uczestnicy', 'Status'], [...rows].reverse().map((d) => [d.num, d.happened_on, d.happened_at?.slice(0, 5), d.title, d.content, DECISION_SOURCES[d.source], d.participants, DECISION_STATUS[d.status]]))
   return <>
-    <div className="head"><h1>Ustalenia</h1><button className="btn ghost ico" aria-label="Pobierz do Excela" title="Pobierz do Excela" onClick={csv}><Download /></button>{edit && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Dodaj ustalenie</button>}</div>
+    <div className="head"><h1>Ustalenia</h1><button className="btn ghost ico" aria-label="Pobierz do Excela" title="Pobierz do Excela" onClick={csv}><Download /></button>{me.is_admin && <button className="btn" title="Claude rozpisze materiał na osobne ustalenia" onClick={() => setAi(true)}><Sparkles />Z plików przez Claude</button>}{edit && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Dodaj ustalenie</button>}</div>
+    {waiting.length > 0 && <div className="note warn row wrap" style={{ marginBottom: 12 }}><span className="grow">{plural(waiting.length, 'ustalenie czeka', 'ustalenia czekają', 'ustaleń czeka')} na potwierdzenie.</span>{st !== 'do_potwierdzenia' ? <button className="btn sm" onClick={() => setSt('do_potwierdzenia')}>Pokaż</button> : <><button className="btn sm" onClick={() => setSt('')}>Pokaż wszystkie</button>{edit && rows.length > 0 && <button className="btn sm" onClick={async () => { if (await confirmAsk(`Potwierdzić ${plural(rows.length, 'ustalenie', 'ustalenia', 'ustaleń')} z listy?`, 'Dostaną status „Obowiązuje”.', 'Potwierdź')) rows.forEach((d) => update('decisions', d.id, { status: 'obowiazuje' })) }}><CheckCircle2 />Potwierdź całą listę</button>}</>}</div>}
     <div className="filters"><input type="search" placeholder="Szukaj w ustaleniach" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} />
       <select aria-label="Źródło" value={src} onChange={(e) => setSrc(e.target.value)}><option value="">Każde źródło</option>{Object.entries(DECISION_SOURCES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <select aria-label="Status" value={st} onChange={(e) => setSt(e.target.value)}><option value="">Każdy status</option>{Object.entries(DECISION_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -31,6 +33,7 @@ export function DecisionsPage({ projectId }: { projectId: string }) {
         <span className="row wrap" style={{ justifyContent: 'flex-end', gap: 5 }}>{n > 0 && <Badge icon={Paperclip}>{n}</Badge>}{d.ai_state === 'oczekuje' && <Badge icon={Sparkles}>Czeka na Claude</Badge>}<Badge tone={TONE[d.status]}>{DECISION_STATUS[d.status]}</Badge></span></button> })}</div></div></section>)}
     {!rows.length && <div className="card"><Empty title={all.length ? 'Nic nie pasuje do filtrów' : 'Rejestr ustaleń jest pusty'} action={!all.length && edit && <button className="btn pri" onClick={() => setAdd(true)}><FileUp />Dodaj mail, skan lub notatkę</button>}>{!all.length && 'Przeciągnij tu mail zapisany z Thunderbirda (.eml). Datę, uczestników i treść odczytam z niego sam.'}</Empty></div>}
     {add && <DecisionForm projectId={projectId} onClose={() => setAdd(false)} />}
+    {ai && <AiJobForm fixed kind="ustalenia" projectId={projectId} onClose={() => setAi(false)} />}
     {seg[3] && <DecisionDrawer key={seg[3]} id={seg[3]} edit={edit} onClose={() => go(`p/${projectId}/ustalenia`)} />}
   </>
 }

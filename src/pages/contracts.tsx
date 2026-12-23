@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Download, FileSignature, FileUp, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Download, FileSignature, FileUp, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { exportCsv } from '../lib/csv'
 import { diffDays, fmt, fmtRange, money, today } from '../lib/dates'
@@ -9,6 +9,8 @@ import { isSigned } from '../lib/scope'
 import { isOpenAlert, useAlerts, useAnyLevel, useLevel, useMe, useProject } from '../lib/session'
 import { getRows, insert, remove, removeMany, saveMany, update, useRow, useRows } from '../lib/store'
 import type { Company, Contract, ContractStatus, ContractTemplate, PlanRow } from '../lib/types'
+import { ContractSettlementTab } from './settlement'
+import { AiJobForm } from '../ui/aijob'
 import { addAttachments, Attachments } from '../ui/files'
 import { Area, Badge, BranchList, confirmAsk, DateIn, Drop, Empty, F, FormModal, go, hits, Modal, Num, plural, Sel, Tabs, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
 
@@ -16,15 +18,16 @@ export const CONTRACT_TONE: Record<ContractStatus, Tone> = { do_przygotowania: '
 export const contractName = (c: Contract | undefined) => (c ? c.number || c.subject || 'Umowa bez numeru' : '')
 
 export function ContractsPage({ projectId }: { projectId: string }) {
-  const { seg } = useRoute(), lvl = useLevel(projectId)
-  const [tab, setTab] = useStored<'umowy' | 'kontrahenci' | 'wzory'>('umowy-widok', 'umowy'), [add, setAdd] = useState(false)
+  const { seg } = useRoute(), lvl = useLevel(projectId), me = useMe()
+  const [tab, setTab] = useStored<'umowy' | 'kontrahenci' | 'wzory'>('umowy-widok', 'umowy'), [add, setAdd] = useState(false), [ai, setAi] = useState(false)
   return (
     <>
-      <div className="head"><h1>Umowy i zlecenia</h1>{tab === 'umowy' && lvl('umowy') === 2 && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Umowa lub zlecenie</button>}</div>
+      <div className="head"><h1>Umowy i zlecenia</h1>{me.is_admin && tab !== 'wzory' && <button className="btn" title="Claude odczyta pliki i sam uzupełni bazę" onClick={() => setAi(true)}><Sparkles />Z plików przez Claude</button>}{tab === 'umowy' && lvl('umowy') === 2 && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Umowa lub zlecenie</button>}</div>
       <Tabs v={tab} set={setTab} items={[['umowy', 'Ewidencja'], ['kontrahenci', 'Kontrahenci'], ['wzory', 'Wzory umów']]} />
       {tab === 'umowy' ? <Register projectId={projectId} /> : tab === 'kontrahenci' ? <Companies /> : <Templates />}
       {seg[3] && <ContractDrawer key={seg[3]} id={seg[3]} onClose={() => go(`p/${projectId}/umowy`)} />}
       {add && <NewContract projectId={projectId} onClose={() => setAdd(false)} />}
+      {ai && <AiJobForm fixed kind={tab === 'kontrahenci' ? 'kontrahenci' : 'umowy_pliki'} projectId={projectId} onClose={() => setAi(false)} />}
     </>
   )
 }
@@ -33,7 +36,7 @@ function Register({ projectId }: { projectId: string }) {
   const lvl = useLevel(projectId), project = useProject(projectId)
   const list = useRows('contracts', (c) => c.project_id === projectId, [projectId])
   const companies = useRows('companies'), invoices = useRows('invoices', (i) => i.project_id === projectId, [projectId])
-  const alerts = useAlerts(projectId).filter((a) => a.kind === 'umowa' && isOpenAlert(a))
+  const alerts = useAlerts(projectId).filter((a) => a.kind === 'umowa' && a.key !== 'ai_umowy' && isOpenAlert(a)), fresh = list.filter((c) => c.confirmed === false)
   const [text, setText] = useState(''), [st, setSt] = useState(''), [dir, setDir] = useState('')
   const edit = lvl('umowy') === 2, seeInv = lvl('faktury') > 0
   const co = (c: Contract) => companies.find((x) => x.id === c.company_id)?.name
@@ -45,6 +48,8 @@ function Register({ projectId }: { projectId: string }) {
   const csv = () => exportCsv(`umowy_${project?.code ?? ''}_${today()}.csv`, ['Numer', 'Rodzaj', 'Kierunek', 'Kontrahent', 'Przedmiot', 'Branża', 'Wartość netto', 'Zafakturowano netto', 'Status', 'Wysłana', 'Podpisana', 'Początek', 'Koniec', 'Kaucja %', 'Termin płatności'], rows.map((c) => [c.number, CONTRACT_KINDS[c.kind], DIRECTIONS[c.direction], co(c), c.subject, c.branch, c.value_net, billed(c), CONTRACT_STATUS[c.status], c.sent_date, c.signed_date, c.start_date, c.end_date, c.retention_pct, c.payment_days]))
   return (
     <>
+      {fresh.length > 0 && <div className="card" style={{ marginBottom: 14 }}><div className="ch"><Sparkles size={18} style={{ color: 'var(--orange-deep)' }} /><h2>Claude wpisał z plików ({fresh.length}), sprawdź i zatwierdź</h2></div>
+        {fresh.map((c) => <button key={c.id} className="li" onClick={() => go(`p/${projectId}/umowy/${c.id}`)}><span className="grow"><span className="t">{contractName(c)}</span><span className="s">{[co(c), c.number ? c.subject : null].filter(Boolean).join(', ')}</span></span><span className="num nowrap">{money(c.value_net, c.currency)}</span><Badge tone="warn">Do sprawdzenia</Badge></button>)}</div>}
       {alerts.length > 0 && <div className="card" style={{ marginBottom: 14 }}><div className="ch"><AlertTriangle size={18} className="danger" /><h2>Wymaga działania ({alerts.length})</h2></div>
         {alerts.slice(0, 6).map((a) => <button key={a.key} className="li" onClick={() => go(a.ref_table === 'contracts' ? `p/${projectId}/umowy/${a.ref_id}` : `p/${projectId}/harmonogram/${a.ref_id}`)}><span className="grow"><span className="t">{a.title}</span><span className="s">{a.detail}</span></span>{edit && a.ref_table === 'scope_items' && <Badge tone="org">Otwórz zakres</Badge>}</button>)}
         {alerts.length > 6 && <button className="li" onClick={() => go(`p/${projectId}/alerty`)}><span className="grow muted">Pokaż wszystkie alerty</span></button>}</div>}
@@ -59,7 +64,7 @@ function Register({ projectId }: { projectId: string }) {
           return <tr key={c.id} className="click" onClick={() => go(`p/${projectId}/umowy/${c.id}`)}>
             <td className="strong nowrap">{c.number || <span className="muted">bez numeru</span>}<div className="sub">{CONTRACT_KINDS[c.kind]}{c.direction === 'przychod' ? ', sprzedażowa' : ''}</div></td>
             <td><button className="btn link">{co(c) ?? 'Kontrahent niewybrany'}</button><div className="sub">{c.subject}</div></td>
-            <td><Badge tone={CONTRACT_TONE[c.status]} icon={isSigned(c) ? CheckCircle2 : undefined}>{CONTRACT_STATUS[c.status]}</Badge>{c.status === 'wyslana' && c.sent_date && <div className="sub">wysłana {diffDays(today(), c.sent_date)} dni temu</div>}</td>
+            <td>{c.confirmed === false && <><Badge tone="warn" icon={Sparkles}>Do sprawdzenia</Badge>{' '}</>}<Badge tone={CONTRACT_TONE[c.status]} icon={isSigned(c) ? CheckCircle2 : undefined}>{CONTRACT_STATUS[c.status]}</Badge>{c.status === 'wyslana' && c.sent_date && <div className="sub">wysłana {diffDays(today(), c.sent_date)} dni temu</div>}</td>
             <td className="num nowrap">{fmtRange(c.start_date, c.end_date)}</td>
             <td className="right num nowrap" data-l="Wartość netto">{money(c.value_net, c.currency)}{v !== Number(c.value_net ?? 0) && <div className="sub">z aneksami {money(v)}</div>}</td>
             {seeInv && <td className="right num nowrap" data-l="Zafakturowano">{b ? <span className={v && b > v + 1 ? 'danger strong' : ''}>{money(b)}{v ? <span className="sub"> {Math.round((b / v) * 100)}%</span> : ''}</span> : ''}</td>}
@@ -101,9 +106,9 @@ function ContractDrawer({ id, onClose }: { id: string; onClose: () => void }) {
 }
 function ContractCard({ c, onClose }: { c: Contract; onClose: () => void }) {
   const lvl = useLevel(c.project_id), me = useMe(), edit = lvl('umowy') === 2
-  const [tab, setTab] = useState<'dane' | 'transze' | 'pliki'>('dane')
+  const [tab, setTab] = useState<'dane' | 'rozliczenie' | 'transze' | 'pliki'>('dane')
   const [draft, setDraft] = useState<Partial<Contract>>({}), [annex, setAnnex] = useState(false), [gen, setGen] = useState(false)
-  const annexes = useRows('contracts', (x) => x.parent_id === c.id, [c.id]), parent = useRow('contracts', c.parent_id)
+  const annexes = useRows('contracts', (x) => x.parent_id === c.id, [c.id]), parent = useRow('contracts', c.parent_id), firm = useRow('companies', c.company_id), newFirm = firm?.confirmed === false ? firm : null
   const scope = useRows('scope_items', (s) => s.contract_id === c.id, [c.id]), free = useRows('scope_items', (s) => s.project_id === c.project_id && !s.contract_id, [c.project_id])
   const v = { ...c, ...draft }, set = (p: Partial<Contract>) => setDraft((d) => ({ ...d, ...p }))
   const dirty = Object.keys(draft).length > 0
@@ -119,11 +124,18 @@ function ContractCard({ c, onClose }: { c: Contract; onClose: () => void }) {
     if (draft.status && isSigned({ ...c, ...draft })) for (const s of scope) if (s.status !== 'umowa') update('scope_items', s.id, { status: 'umowa' })
     setDraft({}); toast('Zapisano')
   }
+  const approve = () => {
+    update('contracts', c.id, { confirmed: true })
+    if (newFirm) update('companies', newFirm.id, { confirmed: true })
+    if (isSigned({ ...c, confirmed: true })) for (const s of scope) if (s.status !== 'umowa') update('scope_items', s.id, { status: 'umowa' })
+    toast('Zatwierdzono')
+  }
   const close = async () => { if (!dirty || (await confirmAsk('Porzucić niezapisane zmiany?', undefined, 'Porzuć'))) onClose() }
   const del = async () => { if (await confirmAsk('Usunąć umowę z ewidencji?', 'Znikną też plan transz i załączniki. Faktury zostaną bez umowy.')) { onClose(); remove('contracts', c.id) } }
   return (
     <Modal drawer w={680} title={<>{CONTRACT_KINDS[c.kind]} {c.number}</>} onClose={() => void close()} foot={edit && (dirty || tab === 'dane') && <>{me.is_admin && <button className="btn ghost del" onClick={() => void del()}><Trash2 />Usuń</button>}<span className="grow" /><button className="btn pri" disabled={!dirty} onClick={save}>{dirty ? 'Zapisz zmiany' : 'Zapisane'}</button></>}>
-      <Tabs v={tab} set={setTab} items={[['dane', 'Dane'], c.kind !== 'aneks' && ['transze', 'Plan transz'], ['pliki', 'Dokument i pliki']]} />
+      {c.confirmed === false && <div className="note warn stack s" style={{ marginBottom: 14 }}><span><b>Wpisane przez Claude z pliku.</b> Porównaj kwoty i daty z dokumentem w zakładce „Dokument i pliki”. Do zatwierdzenia umowa nie liczy się do sum.</span>{newFirm && <span><b>Nowa firma w bazie:</b> {[newFirm.name, newFirm.nip ? `NIP ${newFirm.nip}` : 'bez NIP', newFirm.address, newFirm.representative && `podpisuje ${newFirm.representative}`].filter(Boolean).join(', ')}. Zatwierdzisz ją razem z umową.</span>}{edit && <div className="row wrap"><button className="btn sm pri" disabled={dirty} onClick={approve}><CheckCircle2 />Zgadza się, zatwierdź</button><button className="btn sm del" onClick={() => void del()}><Trash2 />Odrzuć</button>{dirty && <span className="small">Najpierw zapisz zmiany.</span>}</div>}</div>}
+      <Tabs v={tab} set={setTab} items={[['dane', 'Dane'], c.kind !== 'aneks' && lvl('faktury') > 0 && ['rozliczenie', 'Rozliczenie'], c.kind !== 'aneks' && ['transze', 'Plan transz'], ['pliki', 'Dokument i pliki']]} />
       {tab === 'dane' && <div className="stack l">
         {parent && <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => go(`p/${c.project_id}/umowy/${parent.id}`)}>Aneks do: {contractName(parent)}</button>}
         <div className="fg keep">
@@ -145,6 +157,7 @@ function ContractCard({ c, onClose }: { c: Contract; onClose: () => void }) {
           {annexes.map((a) => <button key={a.id} className="li" onClick={() => go(`p/${c.project_id}/umowy/${a.id}`)}><span className="grow"><span className="t">{a.number || 'Aneks'}</span><span className="s">{a.subject}</span></span><span className="num">{a.value_net !== null && money(a.value_net)}</span><Badge tone={CONTRACT_TONE[a.status]}>{CONTRACT_STATUS[a.status]}</Badge></button>)}
           {!annexes.length && <p className="small muted" style={{ padding: '10px 18px' }}>Brak aneksów.</p>}</div>}
       </div>}
+      {tab === 'rozliczenie' && <ContractSettlementTab c={c} />}
       {tab === 'transze' && <PlanEditor c={v} edit={edit} />}
       {tab === 'pliki' && <div className="stack l">
         {edit && <div className="card pad stack s"><b>Przygotuj dokument ze wzoru</b><span className="small muted">Aplikacja wstawi dane umowy, kontrahenta i inwestycji do wzoru Word. Brakujące pola uzupełnisz w następnym kroku.</span><button className="btn pri" style={{ alignSelf: 'flex-start' }} disabled={dirty} onClick={() => setGen(true)}><FileSignature />Wygeneruj umowę</button>{dirty && <span className="small danger">Najpierw zapisz zmiany w zakładce Dane.</span>}</div>}
@@ -228,12 +241,13 @@ function CompanyForm({ company, onClose, onSaved }: { company?: Company; onClose
     if (dup) throw new Error(`Firma z tym NIP już jest: ${dup.name}`)
     const p = { name: v.name.trim(), nip: digits(v.nip) || null, address: v.address, representative: v.representative, contact_person: v.contact_person, email: v.email, phone: v.phone, branch: v.branch, note: v.note }
     const id = company?.id ?? insert('companies', p)
-    if (company) update('companies', company.id, p)
+    if (company) update('companies', company.id, { ...p, confirmed: true })
     onSaved?.(id); onClose()
   }
   const t = (k: keyof Company, l: string, w2?: boolean, hint?: string) => <F l={l} w2={w2} hint={hint}><Txt v={v[k] as string} set={(x) => set({ [k]: x || null })} /></F>
   return (
-    <FormModal title={company ? 'Kontrahent' : 'Nowy kontrahent'} onClose={onClose} onSave={save} extra={company && me.is_admin && <button className="btn ghost del" onClick={async () => { if (await confirmAsk('Usunąć kontrahenta?', 'Umowy zostaną bez wskazanej firmy.')) { onClose(); remove('companies', company.id) } }}><Trash2 />Usuń</button>}>
+    <FormModal title={company ? 'Kontrahent' : 'Nowy kontrahent'} save={company?.confirmed === false ? 'Zatwierdź' : 'Zapisz'} onClose={onClose} onSave={save} extra={company && me.is_admin && <button className="btn ghost del" onClick={async () => { if (await confirmAsk('Usunąć kontrahenta?', 'Umowy zostaną bez wskazanej firmy.')) { onClose(); remove('companies', company.id) } }}><Trash2 />Usuń</button>}>
+      {company?.confirmed === false && <div className="note warn" style={{ marginBottom: 12 }}>Wpisane przez Claude. Sprawdź dane, szczególnie NIP, i zatwierdź.</div>}
       <div className="fg keep"><F l="Nazwa" w2><Txt autoFocus v={v.name} set={(name) => set({ name })} /></F>{t('nip', 'NIP', false, 'łączy faktury z umową')}{t('branch', 'Branża')}{t('address', 'Adres', true)}{t('representative', 'Kto podpisuje umowę', true, 'imię, nazwisko, funkcja')}{t('contact_person', 'Osoba kontaktowa')}{t('phone', 'Telefon')}{t('email', 'E-mail', true)}<F l="Uwagi" w2><Area v={v.note} set={(x) => set({ note: x || null })} /></F></div>
       {bad && <div className="note warn" style={{ marginTop: 10 }}>Ten NIP ma złą cyfrę kontrolną. Sprawdź, czy nie ma literówki.</div>}
     </FormModal>
@@ -242,10 +256,11 @@ function CompanyForm({ company, onClose, onSaved }: { company?: Company; onClose
 function Companies() {
   const list = useRows('companies'), contracts = useRows('contracts'), edit = useAnyLevel('umowy') === 2
   const [text, setText] = useState(''), [open, setOpen] = useState<Company | 'new' | null>(null)
-  const rows = useMemo(() => list.filter((c) => !text || hits(text, c.name, c.nip, c.branch, c.contact_person)).sort((a, b) => a.name.localeCompare(b.name, 'pl')), [list, text])
+  const rows = useMemo(() => list.filter((c) => !text || hits(text, c.name, c.nip, c.branch, c.contact_person)).sort((a, b) => Number(a.confirmed !== false) - Number(b.confirmed !== false) || a.name.localeCompare(b.name, 'pl')), [list, text]), fresh = list.filter((c) => c.confirmed === false)
   return <>
     <div className="filters"><input type="search" placeholder="Nazwa, NIP, branża" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} /><span className="grow" />{edit && <button className="btn pri" onClick={() => setOpen('new')}><Plus />Kontrahent</button>}</div>
-    <div className="card">{rows.map((c) => <button key={c.id} className="li" onClick={() => edit && setOpen(c)}><span className="grow"><span className="t">{c.name}</span><span className="s">{[c.branch, c.nip && `NIP ${c.nip}`, c.contact_person, c.phone].filter(Boolean).join(', ')}</span></span>{!c.nip && <Badge tone="warn" icon={AlertTriangle}>Brak NIP</Badge>}<span className="small muted nowrap">{plural(contracts.filter((k) => k.company_id === c.id).length, 'umowa', 'umowy', 'umów')}</span></button>)}{!rows.length && <Empty title="Brak kontrahentów" />}</div>
+    {fresh.length > 0 && edit && <div className="note warn row wrap" style={{ marginBottom: 12 }}><span className="grow">Claude dodał {plural(fresh.length, 'firmę', 'firmy', 'firm')} z plików. Sprawdź dane na początku listy.</span><button className="btn sm" onClick={async () => { if (await confirmAsk(`Zatwierdzić ${plural(fresh.length, 'firmę', 'firmy', 'firm')}?`, fresh.map((c) => c.name).join(', '), 'Zatwierdź')) fresh.forEach((c) => update('companies', c.id, { confirmed: true })) }}><CheckCircle2 />Zatwierdź wszystkie</button></div>}
+    <div className="card">{rows.map((c) => <button key={c.id} className="li" onClick={() => edit && setOpen(c)}><span className="grow"><span className="t">{c.name}</span><span className="s">{[c.branch, c.nip && `NIP ${c.nip}`, c.contact_person, c.phone].filter(Boolean).join(', ')}</span></span>{c.confirmed === false && <Badge tone="warn" icon={Sparkles}>Do sprawdzenia</Badge>}{!c.nip && <Badge tone="warn" icon={AlertTriangle}>Brak NIP</Badge>}<span className="small muted nowrap">{plural(contracts.filter((k) => k.company_id === c.id).length, 'umowa', 'umowy', 'umów')}</span></button>)}{!rows.length && <Empty title="Brak kontrahentów" />}</div>
     {open && <CompanyForm company={open === 'new' ? undefined : open} onClose={() => setOpen(null)} />}
   </>
 }

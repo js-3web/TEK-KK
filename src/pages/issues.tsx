@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Clock, Download, Lock, MapPin, Plus, Printer, Trash2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, Download, FileOutput, Lock, MapPin, Plus, Printer, Square, SquareCheckBig, Trash2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { exportCsv } from '../lib/csv'
 import { addDays, fmt, fmtTime, today } from '../lib/dates'
@@ -7,10 +7,16 @@ import { personName, useLevel, useMe, usePeople, useProject } from '../lib/sessi
 import { insert, remove, update, useRow, useRows } from '../lib/store'
 import type { Issue, IssueKind, IssueStatus } from '../lib/types'
 import { addAttachments, Attachments } from '../ui/files'
-import { Area, Badge, Chips, Chk, confirmAsk, DateIn, Empty, F, FileBtn, FormModal, go, hits, Modal, plural, Sel, Sev, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
+import { IssueReport } from '../ui/issuereport'
+import { Area, Badge, BranchList, Chips, Chk, confirmAsk, DateIn, Empty, F, FileBtn, FormModal, go, hits, Modal, plural, Sel, Sev, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
 
 export const STATUS_TONE: Record<IssueStatus, Tone> = { nowa: 'org', w_toku: 'info', do_sprawdzenia: 'warn', zamknieta: 'ok' }
 export const isLate = (i: Issue) => i.status !== 'zamknieta' && !!i.due_date && i.due_date < today()
+/** Firmy do podpowiadania: z bazy kontrahentów (jeśli ją widać) i wpisane wcześniej w sprawach. */
+export function useFirms(projectId: string | undefined): string[] {
+  const known = useRows('companies'), used = useRows('issues', (i) => i.project_id === projectId && !!i.company_name, [projectId])
+  return [...new Set([...known.map((c) => c.name), ...used.map((i) => i.company_name!)])].sort((a, b) => a.localeCompare(b, 'pl'))
+}
 const peopleOpts = (list: { id: string; full_name: string }[]) => list.map((p) => [p.id, p.full_name] as const)
 
 /** Skąd pochodzi sprawa: rysunek albo dokument, z przejściem do miejsca. */
@@ -25,7 +31,7 @@ export const placePath = (i: Issue) => (i.drawing_id ? `p/${i.project_id}/rysunk
 
 // ---------- nowa sprawa ----------
 export function NewIssue({ projectId, init, onClose, onSaved }: { projectId: string; init?: Partial<Issue>; onClose: () => void; onSaved?: (id: string) => void }) {
-  const me = useMe(), people = usePeople(projectId), lvl = useLevel(projectId)
+  const me = useMe(), people = usePeople(projectId), lvl = useLevel(projectId), firms = useFirms(projectId)
   const [v, set] = useForm<Partial<Issue>>({ kind: 'uwaga', title: '', weight: 2, due_date: null, assignee_id: null, location: null, description: null, company_name: null, is_private: false, ...init })
   const [files, setFiles] = useState<File[]>([])
   const kinds = Object.entries(ISSUE_KINDS).filter(([k]) => k !== 'ryzyko' || lvl('ryzyka') === 2) as [IssueKind, string][]
@@ -48,6 +54,7 @@ export function NewIssue({ projectId, init, onClose, onSaved }: { projectId: str
           <F l="Termin"><DateIn v={v.due_date} set={(due_date) => set({ due_date })} /></F>
           <F l="Waga"><Sel v={String(v.weight)} set={(w) => set({ weight: Number(w) })} opts={WEIGHTS} /></F>
           <F l="Miejsce" hint="np. oś B/4"><Txt v={v.location} set={(s) => set({ location: s || null })} /></F>
+          <F l="Firma" hint="podwykonawca, opcjonalnie" w2><Txt v={v.company_name} set={(s) => set({ company_name: s || null })} list="firmy-n" /></F><BranchList id="firmy-n" items={firms} />
           {v.kind === 'ryzyko' && <RiskFields v={v} set={set} />}
         </div>
         <div className="row wrap">
@@ -72,7 +79,7 @@ function RiskFields({ v, set, disabled }: { v: Partial<Issue>; set: (p: Partial<
 
 // ---------- szczegóły sprawy ----------
 export function IssueDrawer({ id, onClose, onPlace }: { id: string; onClose: () => void; onPlace?: (i: Issue) => void }) {
-  const i = useRow('issues', id), me = useMe(), people = usePeople(i?.project_id), lvl = useLevel(i?.project_id)
+  const i = useRow('issues', id), me = useMe(), people = usePeople(i?.project_id), lvl = useLevel(i?.project_id), firms = useFirms(i?.project_id)
   const rev = useRow('drawing_revisions', i?.revision_id), dr = useRow('drawings', i?.drawing_id)
   const comments = useRows('issue_comments', (c) => c.issue_id === id, [id]).sort((a, b) => a.created_at.localeCompare(b.created_at))
   const [text, setText] = useState('')
@@ -108,7 +115,7 @@ export function IssueDrawer({ id, onClose, onPlace }: { id: string; onClose: () 
           <F l="Waga"><Sel disabled={!edit} v={String(i.weight)} set={(w) => set({ weight: Number(w) })} opts={WEIGHTS} /></F>
           <F l="Rodzaj"><Sel disabled={!edit} v={i.kind} set={(kind) => set({ kind })} opts={Object.fromEntries(Object.entries(ISSUE_KINDS).filter(([k]) => k !== 'ryzyko' || lvl('ryzyka') > 0))} /></F>
           <F l="Miejsce"><Txt disabled={!edit} v={v.location} set={(s) => type({ location: s || null })} onBlur={commit} /></F>
-          <F l="Firma"><Txt disabled={!edit} v={v.company_name} set={(s) => type({ company_name: s || null })} onBlur={commit} /></F>
+          <F l="Firma"><Txt disabled={!edit} v={v.company_name} set={(s) => type({ company_name: s || null })} onBlur={commit} list="firmy-k" /></F><BranchList id="firmy-k" items={firms} />
           {i.kind === 'ryzyko' && <RiskFields disabled={!edit} v={v} set={(p) => ('mitigation' in p ? type(p) : set(p))} />}
         </div>
         {(i.created_by === me.id || me.is_admin) && <Chk v={i.is_private} set={(b) => set({ is_private: b })}>Prywatna, widzę ją tylko ja i osoba przypisana</Chk>}
@@ -124,13 +131,14 @@ export function IssueDrawer({ id, onClose, onPlace }: { id: string; onClose: () 
   )
 }
 
-export function IssueRow({ i, onClick, active }: { i: Issue; onClick: () => void; active?: boolean }) {
+export function IssueRow({ i, onClick, active, picked }: { i: Issue; onClick: () => void; active?: boolean; /** tryb zaznaczania do raportu */ picked?: boolean }) {
   return (
-    <button className="li" onClick={onClick} style={active ? { background: 'var(--orange-tint)' } : undefined}>
+    <button className="li" onClick={onClick} aria-pressed={picked} style={active || picked ? { background: 'var(--orange-tint)' } : undefined}>
+      {picked !== undefined && (picked ? <SquareCheckBig size={21} style={{ flex: 'none', color: 'var(--orange-deep)' }} /> : <Square size={21} className="muted" style={{ flex: 'none' }} />)}
       <Sev n={i.weight} />
       <span className="grow">
         <span className="t">{i.is_private && <Lock size={13} aria-label="Prywatna" />} {i.title}</span>
-        <span className="s row wrap" style={{ gap: '2px 12px' }}><span>{i.num ? `nr ${i.num}, ` : ''}{ISSUE_KINDS[i.kind].toLowerCase()}</span><PlaceLink i={i} short />{i.location && <span>{i.location}</span>}{i.assignee_id && <span>{personName(i.assignee_id)}</span>}</span>
+        <span className="s row wrap" style={{ gap: '2px 12px' }}><span>{i.num ? `nr ${i.num}, ` : ''}{ISSUE_KINDS[i.kind].toLowerCase()}</span><PlaceLink i={i} short />{i.location && <span>{i.location}</span>}{i.assignee_id && <span>{personName(i.assignee_id)}</span>}{i.company_name && <span>{i.company_name}</span>}</span>
       </span>
       <span className="row wrap" style={{ justifyContent: 'flex-end', gap: 5 }}>
         {i.due_date && <Badge tone={isLate(i) ? 'crit' : ''} icon={isLate(i) ? AlertTriangle : Clock}>{fmt(i.due_date).slice(0, 5)}</Badge>}
@@ -148,26 +156,32 @@ export function IssuesPage({ projectId }: { projectId: string }) {
   const [kind, setKind] = useStored<IssueKind | 'all'>('sprawy-rodzaj', 'all')
   const [state, setState] = useStored<string>('sprawy-stan', 'otwarte')
   const [sort, setSort] = useStored<string>('sprawy-kolejnosc', 'waga')
-  const [who, setWho] = useState(query.get('osoba') === 'ja' ? me.id : '')
+  const [who, setWho] = useState(query.get('osoba') === 'ja' ? me.id : ''), [firm, setFirm] = useState('')
+  const [sel, setSel] = useState<Set<string> | null>(null), [report, setReport] = useState(false)
   const [weight, setWeight] = useState('')
   const [due, setDue] = useState(query.get('termin') ?? '')
   const [text, setText] = useState('')
   const [add, setAdd] = useState(false)
+  const firms = useMemo(() => [...new Set(all.map((i) => i.company_name).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, 'pl')), [all])
+  const order = useMemo(() => (a: Issue, b: Issue) => sort === 'waga' ? b.weight - a.weight || (a.due_date ?? '9').localeCompare(b.due_date ?? '9') : sort === 'termin' ? (a.due_date ?? '9').localeCompare(b.due_date ?? '9') || b.weight - a.weight : b.created_at.localeCompare(a.created_at), [sort])
   const rows = useMemo(() => {
     const t = today(), week = addDays(t, 7)
     return all.filter((i) => (kind === 'all' || i.kind === kind)
       && (state === 'wszystkie' || (state === 'otwarte' ? i.status !== 'zamknieta' : i.status === state))
-      && (!who || (who === '-' ? !i.assignee_id : i.assignee_id === who)) && (!weight || i.weight === Number(weight))
+      && (!who || (who === '-' ? !i.assignee_id : i.assignee_id === who)) && (!firm || (firm === '-' ? !i.company_name : i.company_name === firm)) && (!weight || i.weight === Number(weight))
       && (!due || (due === 'po' ? isLate(i) : due === '7' ? !!i.due_date && i.due_date <= week : !i.due_date))
       && (!text || hits(text, i.title, i.description, i.location, i.company_name, i.num)))
-      .sort((a, b) => sort === 'waga' ? b.weight - a.weight || (a.due_date ?? '9').localeCompare(b.due_date ?? '9') : sort === 'termin' ? (a.due_date ?? '9').localeCompare(b.due_date ?? '9') || b.weight - a.weight : b.created_at.localeCompare(a.created_at))
-  }, [all, kind, state, who, weight, due, text, sort])
+      .sort(order)
+  }, [all, kind, state, who, firm, weight, due, text, order])
+  const chosen = sel ? all.filter((i) => sel.has(i.id)).sort(order) : [], hidden = chosen.filter((i) => !rows.includes(i)).length, allIn = !!sel && rows.length > 0 && rows.every((i) => sel.has(i.id))
+  const toggle = (ids: string[], on: boolean) => setSel((s) => { const n = new Set(s); for (const id of ids) if (on) n.add(id); else n.delete(id); return n })
   const count = (k: string) => all.filter((i) => i.status !== 'zamknieta' && (k === 'all' || i.kind === k)).length
   const edit = lvl('sprawy') === 2
   const csv = () => exportCsv(`sprawy_${project?.code ?? ''}_${today()}.csv`, ['Nr', 'Rodzaj', 'Treść', 'Opis', 'Waga', 'Status', 'Termin', 'Odpowiada', 'Firma', 'Miejsce', 'Dodano'], rows.map((i) => [i.num, ISSUE_KINDS[i.kind], i.title, i.description, WEIGHTS[i.weight], ISSUE_STATUS[i.status], i.due_date, i.assignee_id ? personName(i.assignee_id) : '', i.company_name, i.location, i.created_at.slice(0, 10)]))
   return (
     <>
       <div className="head"><h1>Sprawy</h1>
+        {rows.length > 0 && !sel && <button className="btn" onClick={() => setSel(new Set(rows.map((i) => i.id)))}><FileOutput />Raport</button>}
         <button className="btn ghost ico hide-s" title="Drukuj listę" aria-label="Drukuj listę" onClick={() => print()}><Printer /></button>
         <button className="btn ghost ico" title="Pobierz do Excela" aria-label="Pobierz do Excela" onClick={csv}><Download /></button>
         {edit && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Nowa sprawa</button>}
@@ -178,15 +192,18 @@ export function IssuesPage({ projectId }: { projectId: string }) {
         <input type="search" placeholder="Szukaj" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} />
         <select aria-label="Status" value={state} onChange={(e) => setState(e.target.value)}><option value="otwarte">Otwarte</option><option value="wszystkie">Otwarte i zamknięte</option>{Object.entries(ISSUE_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <select aria-label="Osoba" value={who} onChange={(e) => setWho(e.target.value)}><option value="">Wszystkie osoby</option><option value={me.id}>Moje</option><option value="-">Nieprzypisane</option>{people.filter((p) => p.id !== me.id).map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select>
+        {firms.length > 0 && <select aria-label="Firma" value={firm} onChange={(e) => setFirm(e.target.value)}><option value="">Wszystkie firmy</option><option value="-">Bez firmy</option>{firms.map((f) => <option key={f} value={f}>{f}</option>)}</select>}
         <select aria-label="Waga" value={weight} onChange={(e) => setWeight(e.target.value)}><option value="">Każda waga</option>{Object.entries(WEIGHTS).reverse().map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <select aria-label="Termin" value={due} onChange={(e) => setDue(e.target.value)}><option value="">Każdy termin</option><option value="po">Po terminie</option><option value="7">Do 7 dni</option><option value="brak">Bez terminu</option></select>
         <select aria-label="Kolejność" value={sort} onChange={(e) => setSort(e.target.value)}><option value="waga">Od najważniejszych</option><option value="termin">Według terminu</option><option value="data">Od najnowszych</option></select>
       </div>
+      {sel && <div className="card pickbar"><Chk v={allIn} set={(on) => toggle(rows.map((i) => i.id), on)}>Cała lista ({rows.length})</Chk><span className="grow small"><b>Zaznaczono {chosen.length}</b>{hidden > 0 && `, w tym ${hidden} poza filtrem`}</span><button className="btn sm pri" disabled={!chosen.length} onClick={() => setReport(true)}><FileOutput />Utwórz raport</button><button className="btn ghost ico sm" aria-label="Zakończ zaznaczanie" onClick={() => setSel(null)}><X /></button></div>}
       <div className="card">
-        {rows.map((i) => <IssueRow key={i.id} i={i} onClick={() => go(`p/${projectId}/sprawy/${i.id}`)} />)}
+        {rows.map((i) => <IssueRow key={i.id} i={i} picked={sel ? sel.has(i.id) : undefined} onClick={() => (sel ? toggle([i.id], !sel.has(i.id)) : go(`p/${projectId}/sprawy/${i.id}`))} />)}
         {!rows.length && <Empty title={all.length ? 'Nic nie pasuje do filtrów' : 'Nie ma jeszcze żadnych spraw'} action={!all.length && edit && <button className="btn pri" onClick={() => setAdd(true)}><Plus />Dodaj pierwszą</button>}>{!all.length && 'Najszybciej dodasz je wprost na rysunku: otwórz rzut i dotknij miejsca.'}</Empty>}
       </div>
       {add && <NewIssue projectId={projectId} init={kind === 'all' ? undefined : { kind }} onClose={() => setAdd(false)} />}
+      {report && <IssueReport projectId={projectId} issues={chosen} recipient={firm && firm !== '-' ? firm : who && who !== '-' && who !== me.id ? personName(who) : ''} onClose={() => setReport(false)} />}
       {seg[3] && <IssueDrawer key={seg[3]} id={seg[3]} onClose={() => go(`p/${projectId}/sprawy`)} />}
     </>
   )

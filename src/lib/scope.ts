@@ -25,7 +25,8 @@ export function nextStep(s: ScopeItem, d: ScopeDates | null, cfg: ProjectSetting
   return { label, deadline, daysLeft, severity: daysLeft < -7 ? 4 : daysLeft <= 0 ? 3 : daysLeft <= cfg.remind_days ? 2 : 1 }
 }
 export const cfgOf = (p: Project | undefined): ProjectSettings => ({ ...DEFAULT_SETTINGS, ...(p?.settings ?? {}) })
-export const isSigned = (c: Contract | undefined) => c?.status === 'podpisana' || c?.status === 'zakonczona'
+/** Umowa wpisana przez Claude liczy się dopiero po zatwierdzeniu przez człowieka. */
+export const isSigned = (c: Contract | undefined) => !!c && c.confirmed !== false && (c.status === 'podpisana' || c.status === 'zakonczona')
 
 // ---------- dopasowanie tabeli do harmonogramu po nazwie ----------
 const STOP = new Set(['oraz', 'wraz', 'robo', 'prac', 'wyko', 'mont', 'dost', 'hali', 'hala', 'dla', 'nad', 'pod', 'the'])

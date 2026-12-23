@@ -2,6 +2,7 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, Layers, List, Maximize, MapPin, Minus, Pencil, Plus, Square, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { DxfModel } from '../lib/dxf'
+import { parseInWorker } from '../lib/dxfload'
 import { loadFile } from '../lib/files'
 import type { PdfDoc } from '../lib/pdf'
 import { update } from '../lib/store'
@@ -14,14 +15,6 @@ export type FileType = 'pdf' | 'dxf' | 'img'
 type Loaded = { type: 'pdf'; doc: PdfDoc } | { type: 'dxf'; model: DxfModel } | { type: 'img'; src: Source }
 const NO_LAYERS = new Set<number>()
 
-function parseInWorker(buf: ArrayBuffer): Promise<DxfModel> {
-  return new Promise((ok, bad) => {
-    const w = new Worker(new URL('../lib/dxf.worker.ts', import.meta.url), { type: 'module' })
-    w.onmessage = (e: MessageEvent<{ ok?: DxfModel; error?: string }>) => { w.terminate(); if (e.data.ok) ok(e.data.ok); else bad(new Error(e.data.error)) }
-    w.onerror = () => { w.terminate(); bad(new Error('Nie udało się odczytać pliku DXF')) }
-    w.postMessage(buf, [buf])
-  })
-}
 /** Pobiera i otwiera plik. Zwalnia pamięć po zamknięciu. */
 function useLoaded(path: string | null | undefined, type: FileType) {
   const [s, setS] = useState<{ path: string | null; data: Loaded | null; error: string | null }>({ path: null, data: null, error: null })

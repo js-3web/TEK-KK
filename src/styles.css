@@ -141,3 +141,14 @@ dialog[open] { display: flex; flex-direction: column; }
 @media (max-width: 480px) { .fg:not(.keep), .fg.c3:not(.keep) { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr 1fr; } .tile { padding: 11px 13px; } }
 @media print { .side, .bottom, .fab, .top, .filters, .head .btn, .tabs, .noprint { display: none !important; } .app, .main { display: block; height: auto; overflow: visible; } .page { padding: 0; } .card { box-shadow: none; } .only-print { display: block; } body { background: #fff; } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+
+/* rozliczenie podwykonawców */
+.tile .amt { font-size: 21px; }
+.meter { display: block; height: 7px; border-radius: 4px; background: var(--gray-bg); overflow: hidden; width: 100%; } .meter i { display: block; height: 100%; background: var(--orange); border-radius: 4px; } .meter.over i { background: var(--crit); }
+.sums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } .sum { display: flex; flex-direction: column; min-width: 0; } .sum b { font-size: 18px; }
+.phead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: 100%; border: 0; background: none; text-align: left; padding: 13px 18px; border-radius: var(--r); } .phead:hover { background: #fafbfc; }
+.phead .grow { flex: 1 1 200px; } .pname { display: block; font-size: 16px; overflow-wrap: anywhere; } .pnum { width: 138px; text-align: right; flex: none; } .pnum > * { display: block; white-space: nowrap; } .ppct { width: 52px; text-align: right; font-size: 17px; flex: none; }
+.pbody { border-top: 1px solid var(--line); } .pbody > section { padding: 16px 18px; } .pbody > section + section { border-top: 1px solid var(--line); } .li.flat { padding: 8px 0; min-height: 44px; }
+.pbody th, .drawer th { background: none; position: static; }
+@media (max-width: 760px) { .phead { padding: 12px 14px; } .pnum { width: auto; flex: 1; text-align: left; } .pnum b { font-size: 14px; } .ppct { width: auto; } .sums { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pbody > section { padding: 14px; } .tile .amt { font-size: 18px; } }
+.pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 12px 7px 18px; margin-bottom: 10px; position: sticky; top: 0; z-index: 5; border-color: var(--orange); } .pickbar .grow { flex: 1 1 150px; }

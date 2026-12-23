@@ -25,6 +25,9 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 - **Kolejne osoby**: Administracja, Nowy użytkownik. Aplikacja poda hasło startowe do przekazania. Przy pierwszym logowaniu osoba ustawi własne.
 - **Uprawnienia**: Ustawienia projektu, Ludzie i uprawnienia. Dla każdego modułu: brak, podgląd albo edycja. Dostęp do pojedynczego dokumentu ustawiasz przy dokumencie.
 - **Instalacja na telefonie**: w menu przeglądarki wybierz „Dodaj do ekranu głównego”.
+- **Raport ze spraw**: Sprawy, ustaw filtr (firma, osoba, termin), „Raport”, odznacz zbędne, „Utwórz raport”. PDF albo Word, karty ze zdjęciami lub tabela (`src/lib/report.ts`).
+- **Rozliczenie podwykonawców**: Faktury, zakładka „Podwykonawcy”. Umowa z aneksami, faktury po kolei, ile zostało w zł i w % (`src/lib/settle.ts`).
+- **Umowy, firmy i ustalenia z plików**: przycisk „Z plików przez Claude” albo pliki wrzucone prosto do rozmowy z Claude. Wpisy czekają na zatwierdzenie.
 - **AI**: Asystent AI, Nowe zadanie, potem „Kopiuj polecenie dla Claude”. Szczegóły w [docs/CLAUDE_KOLEJKA.md](docs/CLAUDE_KOLEJKA.md).
 
 ## Ograniczenia, o których warto wiedzieć

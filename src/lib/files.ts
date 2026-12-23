@@ -8,7 +8,7 @@ export const ext = (name: string) => (name.match(/\.([^.]+)$/)?.[1] ?? '').toLow
 export const fmtSize = (n: number | null | undefined) => (!n ? '' : n > 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 const safe = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'L').replace(/[^\w.-]+/g, '_').slice(-80)
 
-const MIME: Record<string, string> = { pdf: 'application/pdf', dxf: 'application/dxf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', eml: 'message/rfc822', txt: 'text/plain', xml: 'application/xml', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg' }
+const MIME: Record<string, string> = { pdf: 'application/pdf', dxf: 'application/dxf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', eml: 'message/rfc822', txt: 'text/plain', xml: 'application/xml', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg' }
 export const mimeOf = (f: File) => f.type || MIME[ext(f.name)] || 'application/octet-stream'
 
 /** Zmniejsza zdjęcie do rozsądnego rozmiaru, żeby nie zużywać miejsca i transferu. */
@@ -17,7 +17,8 @@ export async function shrinkImage(file: File, max = 1920): Promise<Blob> {
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' })
     const k = Math.min(1, max / Math.max(bmp.width, bmp.height))
-    if (k === 1 && file.size < 700_000) { bmp.close(); return file }
+    const heic = /hei[cf]$/.test(mimeOf(file)) // format iPhone'a, którego Windows i raporty nie pokażą
+    if (k === 1 && file.size < 700_000 && !heic) { bmp.close(); return file }
     const cv = document.createElement('canvas')
     cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k)
     const g = cv.getContext('2d')!
@@ -25,15 +26,17 @@ export async function shrinkImage(file: File, max = 1920): Promise<Blob> {
     g.drawImage(bmp, 0, 0, cv.width, cv.height)
     bmp.close()
     const out = await new Promise<Blob | null>((r) => cv.toBlob(r, 'image/jpeg', 0.82))
-    return out && out.size < file.size ? out : file
-  } catch { return file } // np. HEIC w przeglądarce, która go nie zna
+    return out && (out.size < file.size || heic) ? out : file
+  } catch { return file } // np. HEIC z iPhone'a w przeglądarce, która go nie zna
 }
 
+const SCANS = new Set(['umowy', 'dokumenty', 'ustalenia', 'zespol', 'ai'])
 export interface Stored { file_path: string; file_name: string; mime: string; size: number }
 /** Wstawia plik do kolejki wysyłania i od razu zwraca jego ścieżkę. */
 export async function storeFile(file: File, scope: string, module: string): Promise<Stored> {
   if (file.size > MAX_SIZE) throw new Error(`Plik ${file.name} jest za duży (limit 50 MB)`)
-  let blob: Blob = await shrinkImage(file)
+  // zdjęcia z budowy do 1920 px, skany pism i umów do 2600 px, żeby drobny druk dało się przeczytać
+  let blob: Blob = await shrinkImage(file, SCANS.has(module) ? 2600 : 1920)
   const mime = blob === file ? mimeOf(file) : 'image/jpeg'
   if (blob.type !== mime) blob = new Blob([blob], { type: mime })
   const name = blob === file || mime !== 'image/jpeg' ? file.name : file.name.replace(/\.\w+$/, '') + '.jpg'
