@@ -1,0 +1,51 @@
+// Anonimizator pracuje w osobnym wątku przeglądarki, żeby ekran się nie zacinał.
+// Pobiera z naszej strony tylko programy i słowniki. Dokumentów nigdzie nie wysyła.
+import { init, type PdfiumModule } from '@embedpdf/pdfium'
+import PizZip from 'pizzip'
+import { Batch, type Result } from './batch'
+import type { Lists } from './detect'
+import { Nlp } from './nlp'
+import { makeOcr } from './ocr'
+import type { Jpeg } from './pdf-write'
+import { OCR, PDFIUM } from './versions'
+
+interface Req { id: number; m: string; a: unknown[] }
+const post = (d: unknown) => (self as unknown as { postMessage: (d: unknown) => void }).postMessage(d)
+const load = async (u: string) => {
+  const r = await fetch(u)
+  if (!r.ok) throw new Error('Nie udało się pobrać części anonimizatora. Sprawdź internet i spróbuj ponownie')
+  return r.arrayBuffer()
+}
+const jpeg: Jpeg = async (px, w, h) => {
+  const c = new OffscreenCanvas(w, h)
+  c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, px.length), w, h), 0, 0)
+  return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.82 })).arrayBuffer())
+}
+
+let batch: Batch | null = null, files: Result['files'] = [], report = ''
+const api: Record<string, (...a: never[]) => unknown> = {
+  async start(base: string, lists: Lists) {
+    let pdf: ReturnType<typeof init> | undefined
+    const pdfium = () => (pdf ??= load(`${base}pdfium-${PDFIUM}.wasm`).then((b) => init({ wasmBinary: b } as Partial<PdfiumModule>)).then((m) => { m.PDFiumExt_Init(); return m }))
+    const jobs = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1))
+    const ocr = `${base}ocr-${OCR}`
+    batch = new Batch({
+      nlp: new Nlp(await load(base + 'model/pl-md-3.8.0.bin')), pdfium, jpeg: typeof OffscreenCanvas === 'undefined' ? undefined : jpeg, lists, ocrJobs: jobs,
+      ocr: makeOcr({ workerPath: ocr + '/worker.min.js', corePath: ocr, langPath: ocr }, jobs), progress: (msg, done, total) => post({ msg, done, total }),
+    })
+  },
+  async export(opt: { noImages: boolean; txt: boolean }) { const r = await batch!.export(opt); files = r.files; report = r.report; return r },
+  zip(stamp: string) {
+    const z = new PizZip()
+    for (const f of files) z.file(f.name, f.data)
+    z.file(`_raport_${stamp}.csv`, new TextEncoder().encode(report))
+    return z.generate({ type: 'uint8array', compression: 'STORE' })
+  },
+}
+let queue = Promise.resolve() // zadania wykonujemy po kolei, żeby zapis nie mieszał się ze zmianami
+self.addEventListener('message', (e: MessageEvent<Req>) => {
+  const { id, m, a } = e.data
+  queue = queue.then(async () => {
+    try { post({ id, r: await (m in api ? api[m](...(a as never[])) : (batch as unknown as Record<string, (...x: unknown[]) => unknown>)[m](...a)) }) } catch (x) { post({ id, e: x instanceof Error ? x.message : String(x) }) }
+  })
+})

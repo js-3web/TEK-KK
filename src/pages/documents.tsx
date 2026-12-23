@@ -63,10 +63,11 @@ function DocList({ projectId }: { projectId: string }) {
 }
 
 interface Up { file: File; title: string; category: string; vis: Role[] }
-function AddDocs({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function AddDocs({ projectId, init, onClose }: { projectId: string; init?: File[]; onClose: () => void }) {
   const me = useMe()
-  const [rows, setRows] = useState<Up[]>([])
-  const add = (fs: File[]) => setRows((r) => [...r, ...fs.map((file) => { const category = guessCat(file.name); return { file, title: file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' '), category, vis: defaultVis(category) } })])
+  const make = (file: File): Up => { const category = guessCat(file.name); return { file, title: file.name.replace(/\.[^.]+$/, '').replace(/_(?!\d+\])/g, ' ').replace(/ {2,}/g, ' '), category, vis: defaultVis(category) } }
+  const [rows, setRows] = useState<Up[]>(() => (init ?? []).map(make))
+  const add = (fs: File[]) => setRows((r) => [...r, ...fs.map(make)])
   const set = (i: number, p: Partial<Up>) => setRows((r) => r.map((x, k) => (k === i ? { ...x, ...p } : x)))
   const save = async () => {
     if (rows.some((r) => !r.title.trim())) throw new Error('Każdy dokument musi mieć tytuł')

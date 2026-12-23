@@ -28,10 +28,10 @@ const NEEDS: Partial<Record<Kind, { title: string; drop: string; text: string; h
 export const aiCommand = (p: Project | undefined) => `Wykonaj zadania z kolejki aplikacji TEK-KK dla projektu „${p?.name ?? ''}” (${p?.code ?? ''}). Instrukcja jest w pliku docs/CLAUDE_KOLEJKA.md w repozytorium js-3web/TEK-KK.`
 export const copyCommand = (p: Project | undefined) => void navigator.clipboard.writeText(aiCommand(p)).then(() => toast('Skopiowano. Wklej do rozmowy z Claude'), () => toast('Nie udało się skopiować', true))
 
-export function AiJobForm({ kind, projectId, fixed, onClose }: { kind: Kind; projectId: string; fixed?: boolean; onClose: () => void }) {
+export function AiJobForm({ kind, projectId, fixed, init, onClose }: { kind: Kind; projectId: string; fixed?: boolean; init?: { files: File[]; note: string }; onClose: () => void }) {
   const me = useMe(), project = useProject(projectId)
   const [v, set] = useForm({ kind, title: kind === 'inne' ? '' : AI_KINDS[kind], instruction: AI_HINT[kind], text: '' })
-  const [files, setFiles] = useState<File[]>([]), [done, setDone] = useState(false)
+  const [files, setFiles] = useState<File[]>(init?.files ?? []), [done, setDone] = useState(false)
   const need = NEEDS[v.kind]
   const add = async (list: File[]) => {
     const all = [...list]
@@ -42,7 +42,7 @@ export function AiJobForm({ kind, projectId, fixed, onClose }: { kind: Kind; pro
     const text = v.text.trim()
     if (!v.title.trim()) throw new Error('Wpisz tytuł zadania')
     if (need && !files.length && !text) throw new Error('Dodaj plik albo wklej treść')
-    const instruction = [v.instruction.trim(), text && `${need && v.kind !== 'umowy_pliki' ? 'Wklejony materiał' : 'Wskazówki'}:\n${text}`].filter(Boolean).join('\n\n')
+    const instruction = [v.instruction.trim(), init?.note, text && `${need && v.kind !== 'umowy_pliki' ? 'Wklejony materiał' : 'Wskazówki'}:\n${text}`].filter(Boolean).join('\n\n')
     const title = need && files.length ? `${v.title.trim()}: ${files.length === 1 ? files[0].name : plural(files.length, 'plik', 'pliki', 'plików')}` : v.title.trim()
     const id = insert('ai_jobs', { project_id: projectId, kind: v.kind, title, instruction: instruction || null, created_by: me.id } as Partial<AiJob>)
     if (files.length) await addAttachments(files, 'zadanie_ai', id, projectId, projectId, 'ai')
@@ -55,6 +55,7 @@ export function AiJobForm({ kind, projectId, fixed, onClose }: { kind: Kind; pro
     <div className="stack">
       {!fixed && <><F l="Rodzaj"><Sel v={v.kind} set={(k) => set({ kind: k, title: k === 'inne' ? '' : AI_KINDS[k], instruction: AI_HINT[k] })} opts={AI_KINDS} /></F><F l="Tytuł"><Txt v={v.title} set={(title) => set({ title })} /></F></>}
       <Drop onFiles={(f) => void add(f)}><b>{need?.drop ?? 'Pliki do zadania'}</b><div className="small">{need ? 'Przeciągnij albo kliknij, możesz dodać kilka naraz' : 'Opcjonalnie. Dokumenty i rysunki z projektu Claude już widzi'}</div></Drop>
+      {!init && <p className="small muted">Są tam dane osobowe albo ceny? Najpierw ukryj je w <a href={`#/p/${projectId}/anonimizator`} onClick={onClose}>Anonimizatorze</a>.</p>}
       {files.map((f, i) => <div className="row" key={i}><FileText size={17} className="muted" /><span className="grow clip">{f.name}</span><span className="tiny muted nowrap">{fmtSize(f.size)}</span><button type="button" className="btn ghost ico sm" aria-label={`Usuń ${f.name}`} onClick={() => setFiles((x) => x.filter((_, k) => k !== i))}><X /></button></div>)}
       {need && <F l={need.text} hint={need.hint}><Area v={v.text} set={(text) => set({ text })} style={{ minHeight: v.kind === 'ustalenia' ? 130 : 70 }} /></F>}
       {fixed ? <details><summary className="small muted" style={{ cursor: 'pointer' }}>Co dokładnie zrobi Claude</summary><Area aria-label="Polecenie" v={v.instruction} set={(instruction) => set({ instruction })} style={{ minHeight: 110, marginTop: 8 }} /></details>

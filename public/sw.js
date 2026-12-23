@@ -45,6 +45,6 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); void caches.open(CACHE).then((c) => c.put('./', k)) } return r }).catch(() => caches.match('./', { ignoreVary: true })))
     return
   }
-  if (!url.pathname.includes('/assets/') && !url.pathname.includes('/pdfjs/') && !/\.(svg|png|webmanifest)$/.test(url.pathname)) return
+  if (!url.pathname.includes('/assets/') && !url.pathname.includes('/pdfjs/') && !url.pathname.includes('/anonimizator/') && !/\.(svg|png|webmanifest)$/.test(url.pathname)) return
   e.respondWith(caches.match(e.request, { ignoreVary: true }).then((hit) => hit ?? fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); void caches.open(CACHE).then((c) => c.put(e.request, k)) } return r })))
 })
