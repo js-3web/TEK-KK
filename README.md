@@ -35,7 +35,7 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 - **Anonimizator**: ukrywa dane w PDF, skanach, Wordzie i mailach, zanim trafią do aplikacji i do Claude. Opis niżej.
 - **Rozmowy**: komunikator projektu. „Ogólna” jest dla wszystkich z dostępem do modułu, „Nowa rozmowa” dla wybranych osób. Pod plusem są zdjęcia (zmniejszają się same), pliki, notatki i odnośniki do rysunków, spraw czy umów. Kto nie ma dostępu do elementu, zobaczy tylko, że jest tam odnośnik. Z wiadomości zrobisz sprawę lub ustalenie (menu z trzema kropkami).
 - **Powiadomienia**: kliknij swoje nazwisko w menu, „Włącz na tym urządzeniu”, potem „Wyślij próbne”. Robi się to osobno na każdym telefonie i komputerze. Na iPhonie najpierw dodaj aplikację do ekranu początkowego (iOS 16.4 lub nowszy).
-- **AI**: Asystent AI, Nowe zadanie, potem „Kopiuj polecenie dla Claude”. Szczegóły w [docs/CLAUDE_KOLEJKA.md](docs/CLAUDE_KOLEJKA.md).
+- **AI**: Asystent AI, Nowe zadanie, potem „Kopiuj polecenie dla Claude” i wklejenie go w projekcie Claude, w którym prowadzone są kontrakty (nie w projekcie budowy aplikacji). Budowa kolejki: [docs/CLAUDE_KOLEJKA.md](docs/CLAUDE_KOLEJKA.md).
 
 ## Anonimizator
 

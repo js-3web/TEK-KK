@@ -1,7 +1,7 @@
 # Instrukcja dla Claude: kolejka zadań w TEK-KK
 
-Ten plik czyta Claude, gdy Jarek wklei polecenie „Wykonaj zadania z kolejki aplikacji TEK-KK”
-albo gdy wrzuci pliki prosto do rozmowy (umowy, firmy, ustalenia, patrz niżej).
+Kolejkę obsługuje osobny projekt Claude do prowadzenia kontraktów. Nie ma on dostępu do tego repozytorium i pracuje według pliku `2_WYTYCZNE_TEK-KK.md`. Aplikacja kopiuje dla niego polecenie „Wykonaj kolejkę” (`aiCommand` w `src/ui/aijob.tsx`).
+Ten plik jest dla osoby zmieniającej aplikację: opisuje, jak kolejka działa. Gdy różni się od wytycznych, obowiązują wytyczne. Po zmianie tabel, dozwolonych wartości albo nazwy polecenia trzeba je odświeżyć.
 Claude pracuje na tej samej bazie co aplikacja, przez łącznik Supabase (projekt `TEK-KK`, ref `jwdifhibywgizoiuwidt`).
 
 ## Zasady
@@ -65,7 +65,7 @@ select private.ai_grant('ŚCIEŻKA_PLIKU', 'write');  -- zapis nowego pliku
 | `zakres` | `scope_items` | `source = 'ai'`, `confirmed = false`, `status = 'do_policzenia'`. Źródło (dokument, strona) i wątpliwości w `note`. Nie dubluj istniejących pozycji. Powiąż z zadaniem harmonogramu (`task_id`) tylko, gdy pasuje wprost. |
 | `umowy_pliki` | `contracts`, `companies`, `payment_plan`, `attachments` | Umowy odczytane z plików, patrz „Umowy i firmy z plików”. |
 | `kontrahenci` | `companies` | Firmy odczytane z plików, patrz „Umowy i firmy z plików”. |
-| `ustalenia` | `decisions` | Jeden wiersz na jedno ustalenie, `status = 'do_potwierdzenia'`, data zdarzenia w `happened_on`. Zadania z terminem dodaj jako `issues` (`kind = 'zadanie'`). Jeżeli zadanie wskazuje wpis źródłowy (`ref_type = 'ustalenie'`), ustaw w nim `ai_state = 'gotowe'`. Pliki z zadania podepnij do każdego ustalenia, które z nich wynika. |
+| `ustalenia` | `decisions` | Jeden wiersz na jedno ustalenie, `status = 'do_potwierdzenia'`, data zdarzenia w `happened_on`. Zadania z terminem dodaj jako `issues` (`kind = 'zadanie'`). Jeżeli zadanie wskazuje wpis źródłowy (`ref_type = 'decisions'`), ustaw w nim `ai_state = 'gotowe'`. Pliki z zadania podepnij do każdego ustalenia, które z nich wynika. |
 | `rewizja` | `issues` | Zmiany z wpływem na zakres, koszt lub termin: `kind = 'zakres'`, wypełnij `drawing_id` i `revision_id`. |
 | `ryzyka` | `issues` | `kind = 'ryzyko'`, `probability` i `impact` od 1 do 5, `weight` od 1 do 4, źródło w `description`. |
 | `umowa` | plik + `attachments` | Wzór jest w `contract_templates`. Gotowy plik dodaj jako załącznik umowy (`parent_type = 'umowa'`). Nie zmieniaj statusu umowy. |
@@ -99,7 +99,16 @@ Na końcu napisz, co dodano, czego nie dało się odczytać i co Jarek ma sprawd
 
 ## Przegląd bieżący
 
-`select * from project_alerts('…')` zwraca te same alerty, które widzi administrator: terminy zapytań, brak umów, poślizgi, faktury.
+Funkcja `project_alerts` pokazuje to, co może zobaczyć pytająca osoba. Przez łącznik Supabase trzeba jej powiedzieć, kto pyta, inaczej po cichu pominie alerty o fakturach, kamieniach milowych i część alertów o umowach:
+
+```sql
+begin transaction read only;
+select set_config('request.jwt.claims', json_build_object('sub',
+  (select id from profiles where is_admin and active order by created_at limit 1))::text, true);
+select * from project_alerts('…');
+commit;
+```
+
 Kontrahentów szukaj w `companies`, umów w `contracts`, planu transz w `payment_plan`.
 
 ## Rozmowy

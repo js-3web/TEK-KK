@@ -25,8 +25,9 @@ const NEEDS: Partial<Record<Kind, { title: string; drop: string; text: string; h
   umowy_pliki: { title: 'Umowy z plików', drop: 'Umowy, zlecenia, aneksy: PDF, Word lub skan', text: 'Wskazówki', hint: 'opcjonalnie, np. pomiń załączniki' },
   kontrahenci: { title: 'Kontrahenci z plików', drop: 'Oferta, umowa, wizytówka, lista firm w Excelu', text: 'Albo wklej dane firm', hint: 'np. stopka z maila' },
 }
-export const aiCommand = (p: Project | undefined) => `Wykonaj zadania z kolejki aplikacji TEK-KK dla projektu „${p?.name ?? ''}” (${p?.code ?? ''}). Instrukcja jest w pliku docs/CLAUDE_KOLEJKA.md w repozytorium js-3web/TEK-KK.`
-export const copyCommand = (p: Project | undefined) => void navigator.clipboard.writeText(aiCommand(p)).then(() => toast('Skopiowano. Wklej do rozmowy z Claude'), () => toast('Nie udało się skopiować', true))
+/** „Wykonaj kolejkę” to stałe polecenie z wytycznych projektu Claude, w którym prowadzone są kontrakty. Ten projekt nie ma dostępu do repozytorium. */
+export const aiCommand = (p: Project | undefined) => `Wykonaj kolejkę dla projektu „${p?.name ?? ''}” (kod ${p?.code ?? ''}). Zasady są w pliku 2_WYTYCZNE_TEK-KK.md, punkt 6. Jeśli nie widzisz tego pliku, napisz mi o tym i niczego nie zapisuj w bazie.`
+export const copyCommand = (p: Project | undefined) => void navigator.clipboard.writeText(aiCommand(p)).then(() => toast('Skopiowano. Wklej w projekcie Claude do pracy z kontraktami'), () => toast('Nie udało się skopiować', true))
 
 export function AiJobForm({ kind, projectId, fixed, init, onClose }: { kind: Kind; projectId: string; fixed?: boolean; init?: { files: File[]; note: string }; onClose: () => void }) {
   const me = useMe(), project = useProject(projectId)
@@ -49,12 +50,12 @@ export function AiJobForm({ kind, projectId, fixed, init, onClose }: { kind: Kin
     setDone(true)
   }
   if (done) return <Modal title="Zadanie czeka na Claude" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Zamknij</button><button className="btn pri" onClick={() => copyCommand(project)}><Copy />Kopiuj polecenie</button></>}>
-    <div className="stack"><div className="row top"><CheckCircle2 size={20} className="good" style={{ flex: 'none' }} /><p>Zapisałem zadanie i pliki. Teraz wklej polecenie do rozmowy z Claude w projekcie, w którym powstała ta aplikacja.</p></div>
+    <div className="stack"><div className="row top"><CheckCircle2 size={20} className="good" style={{ flex: 'none' }} /><p>Zapisałem zadanie i pliki. Teraz skopiuj polecenie i wklej je w projekcie Claude, w którym prowadzisz kontrakty.</p></div>
       <p className="small muted">{v.kind === 'ustalenia' ? 'Ustalenia pojawią się w rejestrze ze statusem „Do potwierdzenia”.' : v.kind === 'umowy_pliki' || v.kind === 'kontrahenci' ? 'Wpisy pojawią się w tym module z oznaczeniem „Do sprawdzenia”. Do Twojego zatwierdzenia umowy nie liczą się do sum.' : 'Wynik pojawi się w aplikacji.'} Możesz dodać więcej zadań i wysłać jedno polecenie na wszystkie.</p></div></Modal>
   return <FormModal title={fixed && need ? need.title : 'Zadanie dla Claude'} w={640} onClose={onClose} save="Dodaj do kolejki" onSave={save}>
     <div className="stack">
       {!fixed && <><F l="Rodzaj"><Sel v={v.kind} set={(k) => set({ kind: k, title: k === 'inne' ? '' : AI_KINDS[k], instruction: AI_HINT[k] })} opts={AI_KINDS} /></F><F l="Tytuł"><Txt v={v.title} set={(title) => set({ title })} /></F></>}
-      <Drop onFiles={(f) => void add(f)}><b>{need?.drop ?? 'Pliki do zadania'}</b><div className="small">{need ? 'Przeciągnij albo kliknij, możesz dodać kilka naraz' : 'Opcjonalnie. Dokumenty i rysunki z projektu Claude już widzi'}</div></Drop>
+      <Drop onFiles={(f) => void add(f)}><b>{need?.drop ?? 'Pliki do zadania'}</b><div className="small">{need ? 'Przeciągnij albo kliknij, możesz dodać kilka naraz' : 'Opcjonalnie. Dokumenty i rysunki z aplikacji Claude już widzi'}</div></Drop>
       {!init && <p className="small muted">Są tam dane osobowe albo ceny? Najpierw ukryj je w <a href={`#/p/${projectId}/anonimizator`} onClick={onClose}>Anonimizatorze</a>.</p>}
       {files.map((f, i) => <div className="row" key={i}><FileText size={17} className="muted" /><span className="grow clip">{f.name}</span><span className="tiny muted nowrap">{fmtSize(f.size)}</span><button type="button" className="btn ghost ico sm" aria-label={`Usuń ${f.name}`} onClick={() => setFiles((x) => x.filter((_, k) => k !== i))}><X /></button></div>)}
       {need && <F l={need.text} hint={need.hint}><Area v={v.text} set={(text) => set({ text })} style={{ minHeight: v.kind === 'ustalenia' ? 130 : 70 }} /></F>}
