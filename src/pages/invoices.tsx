@@ -1,14 +1,15 @@
 import { AlertTriangle, CheckCircle2, Download, FileUp, Link2, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { exportCsv } from '../lib/csv'
-import { fmt, money, MONTHS, today } from '../lib/dates'
+import { fmt, fmtRange, money, MONTHS, today } from '../lib/dates'
 import { downloadFile, storeFile } from '../lib/files'
 import { toDate, toNumber, toText, type FieldDef } from '../lib/importers'
 import { digits, matchInvoice, normNumber, parseKsef, type Match, type ParsedInvoice } from '../lib/ksef'
 import { DIRECTIONS, INVOICE_STATUS } from '../lib/labels'
-import { useLevel, useMe } from '../lib/session'
+import { useLevel, useMe, useProject } from '../lib/session'
+import { invoicesStatement, planStatement } from '../lib/statements'
 import { getRows, insert, remove, removeMany, saveMany, update, useRow, useRows } from '../lib/store'
 import type { AccountingRow, Contract, Invoice } from '../lib/types'
+import { ExportButtons } from '../ui/exportbtns'
 import { ImportWizard } from '../ui/importwizard'
 import { Area, Badge, Chips, confirmAsk, DateIn, Drop, Empty, F, FormModal, go, hits, Num, plural, Sel, Tabs, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
 import { contractName } from './contracts'
@@ -34,17 +35,19 @@ export function InvoicesPage({ projectId }: { projectId: string }) {
 
 function InvoiceList({ projectId }: { projectId: string }) {
   const list = useRows('invoices', (i) => i.project_id === projectId, [projectId]), contracts = useRows('contracts')
-  const [text, setText] = useState(''), [month, setMonth] = useState(''), [dir, setDir] = useState<'' | 'koszt' | 'przychod'>(''), [st, setSt] = useState('')
-  const rows = list.filter((i) => (!month || i.issue_date?.startsWith(month)) && (!dir || i.direction === dir) && (!st || i.status === st) && (!text || hits(text, i.number, i.seller_name, i.buyer_name, i.note, i.net))).sort((a, b) => (b.issue_date ?? '').localeCompare(a.issue_date ?? ''))
+  const [text, setText] = useState(''), [month, setMonth] = useState(''), [from, setFrom] = useState<string | null>(null), [to, setTo] = useState<string | null>(null), [dir, setDir] = useState<'' | 'koszt' | 'przychod'>(''), [st, setSt] = useState('')
+  const rows = list.filter((i) => (month === 'zakres' ? (!from || (i.issue_date ?? '') >= from) && (!to || (!!i.issue_date && i.issue_date <= to)) : !month || i.issue_date?.startsWith(month)) && (!dir || i.direction === dir) && (!st || i.status === st) && (!text || hits(text, i.number, i.seller_name, i.buyer_name, i.note, i.net))).sort((a, b) => (b.issue_date ?? '').localeCompare(a.issue_date ?? ''))
   const sum = (d: string) => rows.filter((i) => i.direction === d).reduce((s, i) => s + Number(i.net ?? 0), 0)
-  const csv = () => exportCsv(`faktury_${month || today()}.csv`, ['Numer', 'Kierunek', 'Kontrahent', 'NIP', 'Data wystawienia', 'Termin płatności', 'Netto', 'VAT', 'Brutto', 'Waluta', 'Umowa', 'Status', 'Numer KSeF'], rows.map((i) => [i.number, DIRECTIONS[i.direction], party(i), i.direction === 'koszt' ? i.seller_nip : i.buyer_nip, i.issue_date, i.due_date, i.net, i.vat, i.gross, i.currency, contractName(contracts.find((c) => c.id === i.contract_id)), INVOICE_STATUS[i.status], i.ksef_number]))
+  const project = useProject(projectId), me = useMe()
+  const make = () => invoicesStatement(rows, contracts, { project, author: me.full_name, filter: [month === 'zakres' ? fmtRange(from, to) : month && monthName(month), dir && (dir === 'koszt' ? 'kosztowe' : 'sprzedażowe'), st && `status: ${INVOICE_STATUS[st as Invoice['status']].toLowerCase()}`, text && `szukane: ${text}`].filter(Boolean).join(', ') })
   return <>
     <div className="filters">
       <input type="search" placeholder="Numer, firma, kwota" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} />
-      <select aria-label="Miesiąc" value={month} onChange={(e) => setMonth(e.target.value)}><option value="">Wszystkie miesiące</option>{[...new Set(list.map((i) => i.issue_date?.slice(0, 7)).filter(Boolean) as string[])].sort().reverse().map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</select>
+      <select aria-label="Miesiąc" value={month} onChange={(e) => setMonth(e.target.value)}><option value="">Wszystkie miesiące</option>{[...new Set(list.map((i) => i.issue_date?.slice(0, 7)).filter(Boolean) as string[])].sort().reverse().map((m) => <option key={m} value={m}>{monthName(m)}</option>)}<option value="zakres">Własny okres…</option></select>
+      {month === 'zakres' && <span className="row"><DateIn aria-label="Od" v={from} set={setFrom} /><span className="muted">do</span><DateIn aria-label="Do" v={to} set={setTo} /></span>}
       <select aria-label="Status" value={st} onChange={(e) => setSt(e.target.value)}><option value="">Każdy status</option>{Object.entries(INVOICE_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <Chips label="Kierunek" v={dir} set={setDir} items={[['', 'Wszystkie'], ['koszt', 'Kosztowe'], ['przychod', 'Sprzedażowe']]} />
-      <span className="grow" /><button className="btn ghost ico" aria-label="Pobierz do Excela" title="Pobierz do Excela" onClick={csv}><Download /></button>
+      <span className="grow" /><ExportButtons make={make} disabled={!rows.length} />
     </div>
     <div className="card tw"><table className="cards"><thead><tr><th>Numer</th><th>Kontrahent</th><th>Umowa</th><th>Wystawiona</th><th>Płatność</th><th className="right">Netto</th><th className="right">Brutto</th><th>Status</th></tr></thead>
       <tbody>{rows.map((i) => { const c = contracts.find((x) => x.id === i.contract_id)
@@ -138,11 +141,11 @@ function InvoiceForm({ projectId, inv, contract, readOnly, onClose }: { projectI
 function PlanView({ projectId }: { projectId: string }) {
   const plan = useRows('payment_plan', (p) => p.project_id === projectId && !p.skipped, [projectId]).sort((a, b) => a.planned_date.localeCompare(b.planned_date))
   const contracts = useRows('contracts'), companies = useRows('companies'), invoices = useRows('invoices')
-  const [dir, setDir] = useState<'' | 'koszt' | 'przychod'>('')
+  const [dir, setDir] = useState<'' | 'koszt' | 'przychod'>(''), project = useProject(projectId), me = useMe()
   const rows = plan.map((p) => ({ p, c: contracts.find((c) => c.id === p.contract_id), i: invoices.find((i) => i.id === p.invoice_id) })).filter((r) => r.c && (!dir || r.c.direction === dir))
   const months = [...new Set(rows.map((r) => r.p.planned_date.slice(0, 7)))]
   if (!plan.length) return <div className="card"><Empty title="Nie ma planu transz">Wpisz transze w karcie umowy, zakładka „Plan transz”. Wtedy zobaczysz tu, której faktury brakuje.</Empty></div>
-  return <><div className="filters"><Chips label="Kierunek" v={dir} set={setDir} items={[['', 'Wszystkie'], ['koszt', 'Od podwykonawców'], ['przychod', 'Do inwestora']]} /></div>
+  return <><div className="filters"><Chips label="Kierunek" v={dir} set={setDir} items={[['', 'Wszystkie'], ['koszt', 'Od podwykonawców'], ['przychod', 'Do inwestora']]} /><span className="grow" /><ExportButtons disabled={!rows.length} make={() => planStatement(rows.map((r) => ({ ...r, firm: companies.find((x) => x.id === r.c!.company_id)?.name ?? '' })), { project, author: me.full_name, filter: dir && (dir === 'koszt' ? 'od podwykonawców' : 'do inwestora') })} /></div>
     {months.map((m) => { const list = rows.filter((r) => r.p.planned_date.startsWith(m)), s = (d: string) => list.filter((r) => r.c!.direction === d).reduce((x, r) => x + Number(r.p.amount_net), 0)
       return <div className="card" key={m} style={{ marginBottom: 14 }}><div className="ch"><h2>{monthName(m)}</h2><span className="small muted num">{s('przychod') > 0 && `wystawiamy ${money(s('przychod'))}`}{s('przychod') > 0 && s('koszt') > 0 && ', '}{s('koszt') > 0 && `otrzymujemy ${money(s('koszt'))}`}</span></div>
         {list.map(({ p, c, i }) => <button key={p.id} className="li" onClick={() => go(i ? `p/${projectId}/faktury/${i.id}` : `p/${projectId}/umowy/${c!.id}`)}><span className="grow"><span className="t">{companies.find((x) => x.id === c!.company_id)?.name ?? contractName(c)}, {p.name.toLowerCase()}</span><span className="s">{contractName(c)}, {fmt(p.planned_date)}</span></span><span className="num nowrap">{money(p.amount_net)}</span>{i ? <Badge tone="ok" icon={CheckCircle2}>{i.number}</Badge> : p.planned_date < today() ? <Badge tone="crit" icon={AlertTriangle}>Brak faktury</Badge> : <Badge>Oczekuje</Badge>}</button>)}</div> })}</>

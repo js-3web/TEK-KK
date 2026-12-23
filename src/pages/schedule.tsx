@@ -8,9 +8,11 @@ import { BRANCHES, SCOPE_STATUS } from '../lib/labels'
 import { cfgOf, isSigned, nextStep, scopeDates, suggestTask, type NextStep, type ScopeDates } from '../lib/scope'
 import { personName, useLevel, useMe, usePeople, useProject } from '../lib/session'
 import { insert, remove, removeMany, saveMany, update, useRow, useRows } from '../lib/store'
+import { parsePredecessors } from '../lib/progress'
 import type { ScopeItem, ScopeStatus, Task } from '../lib/types'
 import { ImportWizard } from '../ui/importwizard'
 import { Area, Badge, BranchList, Chk, confirmAsk, DateIn, Empty, F, FormModal, go, hits, Modal, Num, plural, Sel, Tabs, toast, Txt, useForm, useRoute, useStored, WEIGHT_TONE } from '../ui/ui'
+import { Predecessors, ProgressView, useProgress } from './progress'
 
 type Row = { s: ScopeItem; task?: Task; d: ScopeDates | null; n: NextStep | null }
 const daysText = (n: number) => (n < 0 ? `${-n} dni po terminie` : n === 0 ? 'dziś' : `za ${n} dni`)
@@ -18,7 +20,7 @@ export const StepBadge = ({ n }: { n: NextStep | null }) => (n ? <Badge tone={WE
 
 export function SchedulePage({ projectId }: { projectId: string }) {
   const { seg } = useRoute(), project = useProject(projectId), lvl = useLevel(projectId)
-  const [tab, setTab] = useStored<'zakres' | 'wykres'>('harmonogram-widok', 'zakres')
+  const [tab, setTab] = useStored<'zakres' | 'wykres' | 'postep'>('harmonogram-widok', 'zakres')
   const tasks = useRows('schedule_tasks', (t) => t.project_id === projectId, [projectId]).sort((a, b) => a.sort - b.sort)
   const items = useRows('scope_items', (s) => s.project_id === projectId, [projectId]).sort((a, b) => a.sort - b.sort || (a.lp ?? '').localeCompare(b.lp ?? '', 'pl', { numeric: true }))
   const cfg = cfgOf(project), edit = lvl('harmonogram') === 2
@@ -30,11 +32,11 @@ export function SchedulePage({ projectId }: { projectId: string }) {
       <div className="head"><h1>Harmonogram i zakres</h1>
         {edit && <><button className="btn" onClick={() => setDlg('harmonogram')}><CalendarDays />Wczytaj harmonogram</button><button className="btn" onClick={() => setDlg('zakres')}><FileInput />Wczytaj tabelę zakresu</button></>}
       </div>
-      <Tabs v={tab} set={setTab} items={[['zakres', `Zakres i zapytania (${items.length})`], ['wykres', `Harmonogram (${tasks.length})`]]} />
-      {tab === 'zakres' ? <ScopeTable projectId={projectId} rows={rows} tasks={tasks} edit={edit} onImport={() => setDlg('zakres')} onLink={() => setDlg('powiaz')} /> : <Gantt projectId={projectId} tasks={tasks} rows={rows} edit={edit} onImport={() => setDlg('harmonogram')} onAdd={() => setDlg('zadanie')} />}
+      <Tabs v={tab} set={setTab} items={[['zakres', `Zakres i zapytania (${items.length})`], ['wykres', `Harmonogram (${tasks.length})`], ['postep', 'Zaawansowanie']]} />
+      {tab === 'zakres' ? <ScopeTable projectId={projectId} rows={rows} tasks={tasks} edit={edit} onImport={() => setDlg('zakres')} onLink={() => setDlg('powiaz')} /> : tab === 'postep' ? <ProgressView projectId={projectId} edit={edit} onImport={() => setDlg('harmonogram')} /> : <Gantt projectId={projectId} tasks={tasks} rows={rows} edit={edit} onImport={() => setDlg('harmonogram')} onAdd={() => setDlg('zadanie')} />}
       {dlg === 'harmonogram' && <ImportSchedule projectId={projectId} tasks={tasks} onClose={() => setDlg('')} />}
       {dlg === 'zakres' && <ImportScope projectId={projectId} items={items} tasks={tasks} onClose={() => setDlg('')} onDone={(n) => { setTab('zakres'); if (n) setDlg('powiaz') }} />}
-      {dlg === 'zadanie' && <TaskForm projectId={projectId} sort={tasks.length} onClose={() => setDlg('')} />}
+      {dlg === 'zadanie' && <TaskForm projectId={projectId} tasks={tasks} sort={tasks.length ? tasks[tasks.length - 1].sort + 1 : 0} onClose={() => setDlg('')} />}
       {dlg === 'powiaz' && <LinkItems rows={rows} tasks={tasks} onClose={() => setDlg('')} />}
       {openItem && <ScopeDrawer key={openItem.id} projectId={projectId} item={openItem} tasks={tasks} edit={edit} onClose={() => go(`p/${projectId}/harmonogram`)} />}
     </>
@@ -161,10 +163,11 @@ function Gantt({ projectId, tasks, rows, edit, onImport, onAdd }: { projectId: s
   const [zoom, setZoom] = useStored<string>('gantt-skala', '6')
   const [task, setTask] = useState<Task | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  const px = Number(zoom), t0 = today()
+  const px = Number(zoom), t0 = today(), { crit } = useProgress(projectId)
+  const miles = useRows('milestones', (m) => m.project_id === projectId, [projectId])
   const dates = tasks.flatMap((t) => [t.start_date, t.finish_date, t.baseline_start, t.baseline_finish]).filter(Boolean) as string[]
   const marks = rows.filter((r) => r.d && r.n)
-  const all = [...dates, ...marks.map((r) => r.n!.deadline), t0].sort()
+  const all = [...dates, ...marks.map((r) => r.n!.deadline), ...miles.map((m) => m.due_date), t0].sort()
   const from = addDays(all[0], -10), to = addDays(all[all.length - 1], 20), width = diffDays(to, from) * px, x = (d: string) => diffDays(d, from) * px
   useLayoutEffect(() => { if (box.current) box.current.scrollLeft = Math.max(0, x(t0) - 160) }, [px, tasks.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const months = useMemo(() => { const out: { d: string; w: number; l: string }[] = []; for (let d = from.slice(0, 8) + '01'; d < to;) { const [y, m] = d.split('-').map(Number), next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`, a = d < from ? from : d; out.push({ d: a, w: diffDays(next > to ? to : next, a) * px, l: px < 4 ? String(m).padStart(2, '0') : `${MONTHS[m - 1]} ${y}` }); d = next } return out }, [from, to, px])
@@ -174,38 +177,39 @@ function Gantt({ projectId, tasks, rows, edit, onImport, onAdd }: { projectId: s
       <div className="filters">
         <select aria-label="Skala" value={zoom} onChange={(e) => setZoom(e.target.value)}><option value="14">Dni</option><option value="6">Tygodnie</option><option value="2.4">Miesiące</option></select>
         <span className="small muted row wrap" style={{ gap: '4px 14px' }}>
-          <span className="row"><i style={{ width: 22, height: 10, background: '#b6c0c6', borderRadius: 3 }} />zadanie, ciemniejsze to wykonanie</span><span className="row"><i style={{ width: 22, height: 3, background: '#9aa5ab' }} />plan pierwotny</span><span className="row"><i style={{ width: 22, height: 10, background: '#e9a59f', borderRadius: 3 }} />po terminie</span><span className="row"><i style={{ width: 14, height: 14, borderRadius: 9, background: '#54606a' }} />termin działania dla zakresu (liczba pozycji)</span>
+          <span className="row"><i style={{ width: 22, height: 10, background: '#b6c0c6', borderRadius: 3 }} />zadanie, ciemniejsze to wykonanie</span><span className="row"><i style={{ width: 22, height: 3, background: '#9aa5ab' }} />plan pierwotny</span><span className="row"><i style={{ width: 22, height: 10, background: '#e9a59f', borderRadius: 3 }} />po terminie</span><span className="row"><i className="lcrit" />ścieżka krytyczna{crit?.basis === 'daty' ? ' (szacunek z dat)' : ''}</span><span className="row"><i style={{ width: 14, height: 14, borderRadius: 9, background: '#54606a' }} />termin działania dla zakresu (liczba pozycji)</span>
         </span>
         <span className="grow" />{edit && <button className="btn" onClick={onAdd}><Plus />Zadanie</button>}
       </div>
       <div className="card gantt" ref={box}><div style={{ width: `calc(var(--gn) + ${width}px)`, position: 'relative' }}>
         <div className="gr gh"><div className="gn muted small">Zadanie</div><div className="gt" style={{ width }}>{months.map((m) => <span key={m.d} className="gm" style={{ left: x(m.d), width: m.w }}>{m.w > 24 && m.l}</span>)}</div></div>
+        {miles.length > 0 && <div className="gr"><div className="gn small muted">Kamienie milowe</div><div className="gt" style={{ width }}>{months.map((m) => <span key={m.d} className="gm" style={{ left: x(m.d) }} />)}{miles.map((m) => <span key={m.id} className={'mile' + (m.done_on ? ' ok' : ' own')} style={{ left: x(m.due_date) }} title={`${m.name}\n${fmt(m.due_date)}${m.done_on ? `, osiągnięty ${fmt(m.done_on)}` : ''}`} />)}</div></div>}
         {tasks.map((t) => {
           const mine = marks.filter((r) => r.task?.id === t.id), late = !t.is_summary && t.progress < 100 && !!t.finish_date && t.finish_date < t0
           const slip = t.baseline_finish && t.finish_date ? diffDays(t.finish_date, t.baseline_finish) : 0
           const byDay = new Map<string, Row[]>(); mine.forEach((r) => byDay.set(r.n!.deadline, [...(byDay.get(r.n!.deadline) ?? []), r]))
-          const tip = `${t.name}\n${fmt(t.start_date)} – ${fmt(t.finish_date)}, wykonanie ${t.progress}%${slip ? `\nWobec planu pierwotnego: ${slip > 0 ? '+' : ''}${slip} dni` : ''}`
+          const tip = `${t.name}\n${fmt(t.start_date)} – ${fmt(t.finish_date)}, wykonanie ${t.progress}%${slip ? `\nWobec planu pierwotnego: ${slip > 0 ? '+' : ''}${slip} dni` : ''}${crit?.ids.has(t.id) ? '\nNa ścieżce krytycznej' : crit?.slack.get(t.id) && t.progress < 100 ? `\nZapas ${crit.slack.get(t.id)} dni roboczych` : ''}`
           return <div className="gr" key={t.id}>
             <button className="gn" title={tip} onClick={() => setTask(t)} style={{ paddingLeft: 10 + (t.outline_level - 1) * 12, fontWeight: t.is_summary ? 700 : 400 }}><span className="clip grow">{t.name}</span>{slip >= 3 && <span className="danger tiny strong nowrap">+{slip} dni</span>}</button>
             <div className="gt" style={{ width }}>{months.map((m) => <span key={m.d} className="gm" style={{ left: x(m.d) }} />)}
               {t.start_date && t.finish_date && (t.is_milestone ? <span className="mile" style={{ left: x(t.finish_date) }} title={tip} /> : <>
-                <span className={'bar' + (t.is_summary ? ' sum' : late ? ' late' : '')} style={{ left: x(t.start_date), width: Math.max(4, (diffDays(t.finish_date, t.start_date) + 1) * px) }} title={tip}>{!t.is_summary && <i style={{ width: `${t.progress}%` }} />}</span>
+                <span className={'bar' + (t.is_summary ? ' sum' : late ? ' late' : '') + (crit?.ids.has(t.id) ? ' crit' : '')} style={{ left: x(t.start_date), width: Math.max(4, (diffDays(t.finish_date, t.start_date) + 1) * px) }} title={tip}>{!t.is_summary && <i style={{ width: `${t.progress}%` }} />}</span>
                 {t.baseline_start && t.baseline_finish && !t.is_summary && <span className="bbase" style={{ left: x(t.baseline_start), width: Math.max(4, (diffDays(t.baseline_finish, t.baseline_start) + 1) * px) }} />}</>)}
               {[...byDay].map(([d, rs]) => <button key={d} className={'gmark s' + Math.max(...rs.map((r) => r.n!.severity))} style={{ left: x(d), border: 0, padding: 0 }} title={rs.map((r) => `${r.n!.label} do ${fmt(d)}: ${r.s.name}`).join('\n')} aria-label={`${rs[0].n!.label}: ${rs[0].s.name}`} onClick={() => (rs.length === 1 ? go(`p/${projectId}/harmonogram/${rs[0].s.id}`) : setTask(t))}>{rs.length}</button>)}
             </div></div>
         })}
         <div className="gtoday" style={{ left: `calc(var(--gn) + ${x(t0)}px)` }} title="Dziś" />
       </div></div>
-      {task && <TaskForm projectId={projectId} task={task} sort={task.sort} rows={rows.filter((r) => r.task?.id === task.id)} readOnly={!edit} onClose={() => setTask(null)} />}
+      {task && <TaskForm projectId={projectId} task={task} tasks={tasks} sort={task.sort} rows={rows.filter((r) => r.task?.id === task.id)} readOnly={!edit} onClose={() => setTask(null)} />}
     </>
   )
 }
-function TaskForm({ projectId, task, sort, rows, readOnly, onClose }: { projectId: string; task?: Task; sort: number; rows?: Row[]; readOnly?: boolean; onClose: () => void }) {
-  const [v, set] = useForm({ name: task?.name ?? '', start_date: task?.start_date ?? today(), finish_date: task?.finish_date ?? addDays(today(), 14), baseline_start: task?.baseline_start ?? null, baseline_finish: task?.baseline_finish ?? null, progress: task?.progress ?? 0, is_milestone: task?.is_milestone ?? false })
+function TaskForm({ projectId, task, tasks, sort, rows, readOnly, onClose }: { projectId: string; task?: Task; tasks: Task[]; sort: number; rows?: Row[]; readOnly?: boolean; onClose: () => void }) {
+  const [v, set] = useForm({ name: task?.name ?? '', start_date: task?.start_date ?? today(), finish_date: task?.finish_date ?? addDays(today(), 14), baseline_start: task?.baseline_start ?? null, baseline_finish: task?.baseline_finish ?? null, progress: task?.progress ?? 0, is_milestone: task?.is_milestone ?? false, links: task?.links ?? [] })
   const save = () => {
     if (!v.name.trim()) throw new Error('Wpisz nazwę zadania')
     if (v.start_date && v.finish_date && v.finish_date < v.start_date) throw new Error('Koniec jest przed początkiem')
-    const p = { ...v, name: v.name.trim(), progress: Math.min(100, Math.max(0, Math.round(v.progress))) }
+    const progress = Math.min(100, Math.max(0, Math.round(v.progress))), p = { ...v, name: v.name.trim(), progress, ...(progress !== (task?.progress ?? 0) ? { progress_on: today() } : {}) }
     if (task) update('schedule_tasks', task.id, p)
     else insert('schedule_tasks', { ...p, project_id: projectId, sort, baseline_start: v.start_date, baseline_finish: v.finish_date })
     onClose()
@@ -214,7 +218,8 @@ function TaskForm({ projectId, task, sort, rows, readOnly, onClose }: { projectI
     <F l="Nazwa"><Txt disabled={readOnly} v={v.name} set={(name) => set({ name })} autoFocus={!task} /></F>
     <div className="fg keep"><F l="Początek"><DateIn disabled={readOnly} v={v.start_date} set={(x) => set({ start_date: x ?? today() })} /></F><F l="Koniec"><DateIn disabled={readOnly} v={v.finish_date} set={(x) => set({ finish_date: x ?? today() })} /></F>
       {task && <><F l="Plan pierwotny, początek"><DateIn disabled={readOnly} v={v.baseline_start} set={(x) => set({ baseline_start: x })} /></F><F l="Plan pierwotny, koniec"><DateIn disabled={readOnly} v={v.baseline_finish} set={(x) => set({ baseline_finish: x })} /></F></>}
-      <F l="Wykonanie (%)"><Num dec={0} disabled={readOnly} v={v.progress} set={(x) => set({ progress: x ?? 0 })} /></F></div>
+      {!task?.is_summary && <F l="Wykonanie (%)"><Num dec={0} disabled={readOnly} v={v.progress} set={(x) => set({ progress: x ?? 0 })} /></F>}</div>
+    <Predecessors task={task} tasks={tasks} links={v.links} set={(links) => set({ links })} readOnly={readOnly} />
     {!readOnly && <Chk v={v.is_milestone} set={(b) => set({ is_milestone: b })}>Kamień milowy</Chk>}
     {rows && rows.length > 0 && <div className="card"><div className="ch"><h2>Zakres w tym zadaniu</h2></div>{rows.map((r) => <button type="button" key={r.s.id} className="li" onClick={() => { onClose(); go(`p/${projectId}/harmonogram/${r.s.id}`) }}><span className="grow t">{r.s.name}</span>{r.n ? <StepBadge n={r.n} /> : <Badge>{SCOPE_STATUS[r.s.status]}</Badge>}</button>)}</div>}
   </div>
@@ -226,30 +231,44 @@ function TaskForm({ projectId, task, sort, rows, readOnly, onClose }: { projectI
 const TASK_FIELDS: FieldDef[] = [
   { key: 'name', label: 'Nazwa zadania', words: ['nazwa zadania', 'nazwa', 'zadanie', 'opis', 'zakres', 'task'], required: true }, { key: 'start', label: 'Początek', words: ['rozpoczecie', 'poczatek', 'start', 'data od', 'od'], required: true }, { key: 'finish', label: 'Koniec', words: ['zakonczenie', 'koniec', 'finish', 'data do', 'do'], required: true },
   { key: 'wbs', label: 'Numer', words: ['wbs', 'lp', 'l.p.', 'lp.', 'nr', 'numer', 'id'] }, { key: 'progress', label: 'Wykonanie %', words: ['% wykonania', 'wykonanie', 'zaawansowanie', 'postep', '%'] },
+  { key: 'preds', label: 'Poprzedniki (numery)', words: ['poprzedniki', 'poprzednicy', 'poprzednik', 'predecessors'] },
 ]
-/** Porównuje nowy plik z tym, co już jest. Plan pierwotny (baza) zostaje z pierwszego wczytania. */
-export function mergeSchedule(old: Task[], fresh: ImportedTask[], projectId: string): { save: Task[]; missing: Task[]; added: number; moved: number } {
+/**
+ * Porównuje nowy plik z tym, co już jest. Plan pierwotny (baza) zostaje z pierwszego wczytania, wagi też.
+ * Wykonanie wpisane ręcznie w aplikacji ma pierwszeństwo przed plikiem, chyba że progressFromFile.
+ */
+export function mergeSchedule(old: Task[], fresh: ImportedTask[], projectId: string, progressFromFile = false): { save: Task[]; missing: Task[]; added: number; moved: number } {
   const left = new Map(old.map((t) => [t.id, t]))
   const take = (f: (t: Task) => boolean) => { for (const t of left.values()) if (f(t)) { left.delete(t.id); return t } }
   const byUid = fresh.some((n) => n.uid) && old.some((t) => t.uid)
   let added = 0, moved = 0
-  const save = fresh.map((n) => {
+  const ids = new Map<string, string>(), pairs = fresh.map((n, i) => {
     const o = (byUid && n.uid ? take((t) => t.uid === n.uid && t.name === n.name) ?? take((t) => t.uid === n.uid) : undefined) ?? take((t) => t.name === n.name && (t.wbs ?? '') === (n.wbs ?? '')) ?? take((t) => t.name === n.name)
     if (!o) added++
     else if (o.start_date !== n.start_date || o.finish_date !== n.finish_date) moved++
-    return { ...(o ?? {}), ...n, id: o?.id ?? crypto.randomUUID(), project_id: projectId, baseline_start: n.baseline_start ?? o?.baseline_start ?? n.start_date, baseline_finish: n.baseline_finish ?? o?.baseline_finish ?? n.finish_date } as Task
+    const id = o?.id ?? crypto.randomUUID(), ref = n.uid ?? n.wbs?.replace(/\.$/, '') ?? String(i + 1)
+    ids.set(ref, id)
+    return { o, n, id }
   })
+  // plik bez żadnych powiązań (np. zwykły Excel) nie kasuje powiązań wpisanych w aplikacji
+  const linked = fresh.some((n) => n.preds?.length)
+  const save = pairs.map(({ o, n: { preds, ...n }, id }): Task => ({
+    weight: null, progress_on: null, ...o, ...n, id, project_id: projectId, baseline_start: n.baseline_start ?? o?.baseline_start ?? n.start_date, baseline_finish: n.baseline_finish ?? o?.baseline_finish ?? n.finish_date,
+    ...(o?.progress_on ? (progressFromFile ? { progress_on: null } : { progress: o.progress }) : {}),
+    links: linked ? (preds ?? []).flatMap((p) => { const to = ids.get(p.ref); return to && to !== id ? [{ id: to, t: p.t, lag: p.lag }] : [] }) : o?.links ?? [],
+  }))
   return { save, missing: [...left.values()], added, moved }
 }
 function ImportSchedule({ projectId, tasks, onClose }: { projectId: string; tasks: Task[]; onClose: () => void }) {
-  const [ready, setReady] = useState<ReturnType<typeof mergeSchedule> | null>(null)
-  const [drop, setDrop] = useState(true)
+  const [file, setFile] = useState<ImportedTask[] | null>(null), [fileProgress, setFileProgress] = useState(false)
+  const ready = useMemo(() => file && mergeSchedule(tasks, file, projectId, fileProgress), [file, fileProgress]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [drop, setDrop] = useState(true), typed = tasks.filter((t) => t.progress_on).length
   // gdy znika ponad połowa zadań, to pewnie inny albo niepełny plik, więc niczego nie usuwam bez zaznaczenia
-  const prepare = (list: ImportedTask[]) => { const m = mergeSchedule(tasks, list, projectId); setDrop(m.missing.length <= tasks.length / 2); setReady(m) }
+  const prepare = (list: ImportedTask[]) => { setDrop(mergeSchedule(tasks, list, projectId).missing.length <= tasks.length / 2); setFile(list) }
   const rows = (r: Record<string, Cell>[]) => {
     const list: ImportedTask[] = r.map((x, i) => {
       const wbs = toText(x.wbs) || null, p = toNumber(x.progress) ?? 0
-      return { uid: null, wbs, name: toText(x.name), start_date: toDate(x.start), finish_date: toDate(x.finish), baseline_start: null, baseline_finish: null, progress: Math.min(100, Math.max(0, Math.round(p > 0 && p <= 1 && typeof x.progress === 'number' ? p * 100 : p))), is_milestone: false, is_summary: false, outline_level: Math.min(6, wbs ? wbs.replace(/\.$/, '').split('.').length : 1), sort: i }
+      return { uid: null, wbs, name: toText(x.name), start_date: toDate(x.start), finish_date: toDate(x.finish), baseline_start: null, baseline_finish: null, progress: Math.min(100, Math.max(0, Math.round(p > 0 && p <= 1 && typeof x.progress === 'number' ? p * 100 : p))), is_milestone: false, is_summary: false, outline_level: Math.min(6, wbs ? wbs.replace(/\.$/, '').split('.').length : 1), sort: i, preds: parsePredecessors(toText(x.preds)) }
     }).filter((x) => x.start_date || x.finish_date)
     list.forEach((x, i) => { x.start_date ??= x.finish_date; x.finish_date ??= x.start_date; const n = list[i + 1]; x.is_summary = !!n && !!x.wbs && !!n.wbs?.startsWith(x.wbs.replace(/\.$/, '') + '.') })
     if (list.length) prepare(list); else toast('Nie rozpoznałem dat w tym pliku', true)
@@ -258,7 +277,9 @@ function ImportSchedule({ projectId, tasks, onClose }: { projectId: string; task
   if (ready) return (
     <FormModal title="Sprawdź zmiany w harmonogramie" onClose={onClose} save="Zapisz harmonogram" onSave={() => { saveMany('schedule_tasks', ready.save); if (drop && ready.missing.length) removeMany('schedule_tasks', ready.missing.map((t) => t.id)); toast('Harmonogram zapisany'); onClose() }}>
       <div className="stack"><p><b>{plural(ready.save.length, 'zadanie', 'zadania', 'zadań')}</b> w pliku: nowe {ready.added}, ze zmienionym terminem {ready.moved}.</p>
-        {tasks.length > 0 && <p className="muted">Plan pierwotny z poprzedniego wczytania zostaje, więc zobaczysz poślizgi. Powiązania z zakresem też zostają.</p>}
+        {tasks.length > 0 && <p className="muted">Plan pierwotny z poprzedniego wczytania zostaje, więc zobaczysz poślizgi. Wagi i powiązania z zakresem też zostają.</p>}
+        {ready.save.some((t) => t.links.length > 0) ? <p className="muted">Zależności między zadaniami są w pliku, więc policzę ścieżkę krytyczną.</p> : <div className="note">W pliku nie ma zależności między zadaniami (poprzedników). Ścieżkę krytyczną oszacuję z samych dat, a dokładną policzę, gdy ustawisz poprzedniki w zadaniach.</div>}
+        {typed > 0 && <Chk v={fileProgress} set={setFileProgress}>Zastąp wykonanie wpisane w aplikacji ({plural(typed, 'zadanie', 'zadania', 'zadań')}) wartościami z pliku</Chk>}
         {ready.missing.length > tasks.length / 2 && <div className="note warn">W pliku brakuje większości dotychczasowych zadań. Upewnij się, że to właściwy harmonogram.</div>}
         {ready.missing.length > 0 && <><Chk v={drop} set={setDrop}>Usuń {plural(ready.missing.length, 'zadanie', 'zadania', 'zadań')}, których nie ma już w pliku</Chk><div className="small muted">{ready.missing.slice(0, 8).map((t) => t.name).join(', ')}{ready.missing.length > 8 ? '…' : ''}</div></>}</div>
     </FormModal>

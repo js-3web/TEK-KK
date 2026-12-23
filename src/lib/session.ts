@@ -22,7 +22,7 @@ export const useTeamLevel = () => { const me = useMe(); return me.is_admin ? 2 :
 const alertCache = new Map<string, AlertRow[]>()
 /** Alerty liczy serwer. Odświeżają się po każdej zmianie danych. */
 export function useAlerts(projectId: string | undefined): AlertRow[] {
-  const tick = useTick(['schedule_tasks', 'scope_items', 'scope_costs', 'contracts', 'payment_plan', 'invoices', 'issues', 'alert_states', 'projects', 'profiles'], 900)
+  const tick = useTick(['schedule_tasks', 'milestones', 'scope_items', 'scope_costs', 'contracts', 'payment_plan', 'invoices', 'issues', 'alert_states', 'projects', 'profiles'], 900)
   const [rows, setRows] = useState<AlertRow[]>(() => alertCache.get(projectId ?? '') ?? [])
   useEffect(() => {
     if (!projectId) return

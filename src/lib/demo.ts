@@ -5,7 +5,7 @@ import { ext, mimeOf, storeFile, storeText } from './files'
 import { getRows, insert, removeMany, saveMany, update } from './store'
 import { supabase } from './supabase'
 import { BUCKET } from './config'
-import type { Company, Issue, PlanRow, Profile, ScopeItem, Task } from './types'
+import type { Company, Issue, PlanRow, Profile, ScopeItem, Task, TaskLink } from './types'
 
 const MARK = 'Dane przykładowe TEK-KK'
 const nid = () => crypto.randomUUID()
@@ -15,7 +15,7 @@ export async function createDemo(me: Profile, say: (s: string) => void): Promise
   say('Pobieram pliki…')
   const [aA, aB, k0, k1, spec, umowa] = await Promise.all(['A-101_Rzut-parteru_revA.pdf', 'A-101_Rzut-parteru_revB.pdf', 'K-201_rzut-fundamentow_rew00.dxf', 'K-201_rzut-fundamentow_rew01.dxf', 'Specyfikacja-hali.pdf', 'Umowa-z-inwestorem.pdf'].map(get))
   say('Tworzę projekt…')
-  const p = insert('projects', { code: 'DEMO', name: 'Hala magazynowa (przykład)', address: 'ul. Przykładowa 1, 00-000 Miasto', client_name: 'Inwestor Przykładowy', status: 'w_realizacji', start_date: d(-60), finish_date: d(150), description: MARK, is_demo: true, settings: { prep_days: 7, tender_days: 21, delivery_days: 14, remind_days: 14 } })
+  const p = insert('projects', { code: 'DEMO', name: 'Hala magazynowa (przykład)', address: 'ul. Przykładowa 1, 00-000 Miasto', client_name: 'Inwestor Przykładowy', status: 'w_realizacji', start_date: d(-60), finish_date: d(150), description: MARK, is_demo: true, details: { plots: 'dz. nr 1/2, obręb Przykładowo', map: '52.0, 19.0', access: 'Wjazd od strony wschodniej, brama nr 2', object: 'Hala magazynowa z częścią biurową', area_built: '3456', area_usable: '3204', volume: '41 500', contract_no: 'GW/01/DEMO', permit_no: '123/PRZYKŁAD', permit_date: d(-90), contacts: [{ role: 'Inspektor nadzoru', name: 'Anna Przykładowa', phone: '000 000 000', email: 'nadzor@example.com' }, { role: 'Kierownik budowy', name: 'Jan Przykładowy', phone: '000 000 001', email: '' }], extra: [{ label: 'Klasa odporności pożarowej', value: 'E' }] }, settings: { prep_days: 7, tender_days: 21, delivery_days: 14, remind_days: 14 } })
 
   // harmonogram: nazwa, początek, koniec, plan pierwotny, wykonanie, poziom, zbiorcze
   const T: [string, number, number, number, number, number, number, boolean?][] = [
@@ -23,10 +23,16 @@ export async function createDemo(me: Profile, say: (s: string) => void): Promise
     ['Konstrukcja i obudowa', 8, 92, 0, 80, 0, 1, true], ['Montaż konstrukcji hali', 8, 36, 0, 28, 0, 2], ['Pokrycie dachu', 32, 62, 26, 56, 0, 2], ['Montaż płyt warstwowych elewacji', 44, 80, 38, 72, 0, 2], ['Doki i bramy', 70, 92, 62, 80, 0, 2],
     ['Instalacje i wykończenie', 50, 140, 44, 130, 0, 1, true], ['Posadzka przemysłowa', 64, 84, 58, 78, 0, 2], ['Instalacja tryskaczowa', 50, 105, 44, 98, 0, 2], ['Instalacje elektryczne i oświetlenie', 52, 120, 46, 112, 0, 2], ['Biura i zaplecze socjalne', 84, 130, 78, 124, 0, 2], ['Drogi i plac manewrowy', 90, 138, 84, 128, 0, 2],
   ]
-  const tasks: Task[] = T.map(([name, a, b, c, e, progress, outline_level, sum], i) => ({ id: nid(), project_id: p, uid: null, wbs: null, name, start_date: d(a), finish_date: d(b), baseline_start: d(c), baseline_finish: d(e), progress, outline_level, is_summary: !!sum, is_milestone: false, sort: i }))
-  tasks.push({ ...tasks[0], id: nid(), name: 'Odbiór końcowy', start_date: d(150), finish_date: d(150), baseline_start: d(140), baseline_finish: d(140), progress: 0, outline_level: 1, is_summary: false, is_milestone: true, sort: tasks.length })
+  // poprzedniki: zadanie zaczyna się po zakończeniu wskazanych, trzecia liczba to odstęp w dniach roboczych
+  const L: [string, string, TaskLink['t'], number?][] = [['Fundamenty', 'Roboty ziemne', 'FS', -3], ['Kanalizacja', 'Fundamenty', 'SS', 15], ['Podbudowa', 'Fundamenty', 'FS'], ['Montaż konstrukcji', 'Fundamenty', 'FS', 1], ['Pokrycie dachu', 'Montaż konstrukcji', 'SS', 18], ['Montaż płyt', 'Pokrycie dachu', 'SS', 8], ['Doki', 'Montaż płyt', 'SS', 15], ['Posadzka', 'Pokrycie dachu', 'FS', 2], ['Instalacja tryskaczowa', 'Montaż konstrukcji', 'FS', 5], ['Instalacje elektryczne', 'Montaż konstrukcji', 'FS', 5], ['Biura', 'Montaż płyt', 'FS'], ['Drogi', 'Posadzka', 'FS', 5], ['Odbiór', 'Drogi', 'FS', 10], ['Odbiór', 'Biura', 'FS'], ['Odbiór', 'Instalacje elektryczne', 'FS']]
+  const tasks: Task[] = T.map(([name, a, b, c, e, progress, outline_level, sum], i) => ({ id: nid(), project_id: p, uid: null, wbs: null, name, start_date: d(a), finish_date: d(b), baseline_start: d(c), baseline_finish: d(e), progress, outline_level, is_summary: !!sum, is_milestone: false, sort: i, weight: name === 'Konstrukcja i obudowa' ? 250 : name === 'Biura i zaplecze socjalne' ? 12 : null, progress_on: progress && !sum ? d(-4) : null, links: [] }))
+  tasks.push({ ...tasks[0], id: nid(), name: 'Odbiór końcowy', start_date: d(150), finish_date: d(150), baseline_start: d(140), baseline_finish: d(140), progress: 0, outline_level: 1, is_summary: false, is_milestone: true, sort: tasks.length, weight: null, progress_on: null, links: [] })
+  const byName = (n: string) => tasks.find((x) => !x.is_summary && x.name.startsWith(n))!
+  for (const [to, from, t, lag] of L) byName(to).links.push({ id: byName(from).id, t, lag: lag ?? 0 })
   saveMany('schedule_tasks', tasks)
   const task = (n: string) => tasks.find((x) => x.name.startsWith(n))!.id
+  const MS: [string, number, string, boolean?][] = [['Przekazanie placu budowy', -62, 'Protokół podpisany z inwestorem', true], ['Stan surowy zamknięty', 80, 'Warunek wypłaty drugiej transzy'], ['Dostęp dla najemcy', 120, 'Montaż regałów w części magazynowej'], ['Pozwolenie na użytkowanie', 150, 'Termin umowny']]
+  saveMany('milestones', MS.map(([name, day, description, done]) => ({ id: nid(), project_id: p, name, due_date: d(day), description, done_on: done ? d(day) : null, created_at: new Date().toISOString() })))
 
   // firmy z NIP-ami, które nie należą do nikogo
   const C = [['Ziemia Przykład Sp. z o.o.', '1111111111', 'Roboty ziemne'], ['Beton Przykład S.A.', '2222222222', 'Żelbet'], ['Stal Przykład Sp. z o.o.', '3333333333', 'Stal'], ['Dach Przykład Sp. z o.o.', '4444444444', 'Dach'], ['Inwestor Przykładowy Sp. z o.o.', '5555555555', '']]

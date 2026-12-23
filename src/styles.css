@@ -175,3 +175,21 @@ dialog[open] { display: flex; flex-direction: column; }
   .bottom { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 }
 body:has(.conv) .toasts { bottom: 96px; } @media (max-width: 900px) { .toasts { bottom: 84px; } }
+/* zaawansowanie, ścieżka krytyczna, dane projektu */
+.big { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; }
+.pmeter { display: block; position: relative; padding: 3px 0; } .pmeter > b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+.progcard { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 16px; } .progcard > section { padding: 16px 18px; min-width: 0; } .progcard > section + section { border-left: 1px solid var(--line); } .progcard h2 { font-size: 16px; }
+.grow2 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 42px; gap: 12px; align-items: center; }
+.cpath { list-style: none; margin: 0; padding: 0; } .cpath li { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 0 6px 22px; } .cpath li::before { content: ''; position: absolute; left: 3px; top: 13px; width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 2px solid var(--orange); z-index: 1; } .cpath li.late::before { border-color: var(--crit); background: var(--crit); } .cpath li:not(:last-child)::after { content: ''; position: absolute; left: 8px; top: 20px; bottom: -10px; width: 2px; background: var(--line2); } .cpath .grow { min-width: 0; } .cpath .t { display: block; font-weight: 600; } .cpath .grow > span { display: block; }
+.bar.crit { box-shadow: 0 0 0 2px var(--orange); } .lcrit { width: 22px; height: 10px; background: #b6c0c6; border-radius: 3px; box-shadow: 0 0 0 2px var(--orange); } .mile.own { background: var(--orange-deep); } .mile.ok { background: var(--ok); }
+.ptable .ptask { padding-left: calc(var(--lvl) * 16px); display: inline-block; } .ptable td .sub { padding-left: calc(var(--lvl) * 16px); } .ptable .grp td { background: #fafbfc; } .ptable .in { width: 96px; text-align: right; display: inline-block; } .ptable .pcell .pmeter { margin-bottom: 2px; }
+.predrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .predrow .name { flex: 1 1 150px; min-width: 0; font-weight: 600; } .predrow select { width: auto; flex: 0 1 190px; min-width: 0; } .predrow .lag { display: flex; align-items: center; gap: 6px; } .predrow .lag .in { width: 58px; }
+.crow { display: grid; grid-template-columns: 1fr 1.2fr .9fr 1.2fr 38px; gap: 8px; align-items: center; } .crow.two { grid-template-columns: 1fr 1.6fr 38px; }
+.savebar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); z-index: 4; }
+.dl { margin: 0; display: grid; gap: 7px; } .dl > div { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); gap: 12px; } .dl dt { color: var(--muted); font-size: 13.5px; } .dl dd { margin: 0; overflow-wrap: anywhere; }
+.cardb { padding: 14px 18px; }
+@media (max-width: 900px) {
+  .savebar { bottom: calc(62px + env(safe-area-inset-bottom)); }
+  table.ptable tr { display: grid; grid-template-columns: auto auto 1fr; gap: 6px 22px; align-items: end; } table.ptable td.wide, table.ptable td.pcell { grid-column: 1 / -1; } table.ptable td[data-l]::before { content: attr(data-l); display: block; } .ptable .grp, .ptable .grp td { background: #fafbfc; } .ptable .in { width: 78px; }
+}
+@media (max-width: 760px) { .progcard { grid-template-columns: 1fr; } .progcard > section { padding: 14px; } .progcard > section + section { border-left: 0; border-top: 1px solid var(--line); } .predrow .name { flex-basis: 100%; } .predrow select { flex: 1 1 110px; } .crow { grid-template-columns: 1fr 1fr 38px; } .crow > :nth-child(3) { grid-column: 1; } .crow > :nth-child(4) { grid-column: 2; } .crow > :nth-child(5) { grid-column: 3; grid-row: 1; } .crow.two { grid-template-columns: 1fr 1fr 38px; } .crow.two > :nth-child(3) { grid-column: 3; } }

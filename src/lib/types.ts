@@ -7,7 +7,11 @@ export type Perms = Partial<Record<ModuleKey, 0 | 1 | 2>>
 export interface Profile { id: Id; full_name: string; email: string; position: string | null; phone: string | null; is_admin: boolean; active: boolean; must_change_password: boolean; team_access: number; created_at: string }
 export interface OrgSettings { id: Id; name: string; nip: string | null; address: string | null }
 export interface ProjectSettings { prep_days: number; tender_days: number; delivery_days: number; remind_days: number }
-export interface Project { id: Id; code: string; name: string; address: string | null; client_name: string | null; status: 'przygotowanie' | 'w_realizacji' | 'zakonczony'; start_date: string | null; finish_date: string | null; description: string | null; settings: ProjectSettings; is_demo: boolean; created_at: string }
+export interface Project { id: Id; code: string; name: string; address: string | null; client_name: string | null; status: 'przygotowanie' | 'w_realizacji' | 'zakonczony'; start_date: string | null; finish_date: string | null; description: string | null; settings: ProjectSettings; details: ProjectDetails; is_demo: boolean; created_at: string }
+export interface ProjectContact { role: string; name: string; phone: string; email: string }
+/** Dane wpisywane raz: lokalizacja, obiekt, formalności, kontakty i własne pola. */
+export interface ProjectDetails { plots?: string; map?: string; access?: string; object?: string; area_built?: string; area_usable?: string; volume?: string; contract_no?: string; permit_no?: string; permit_date?: string; journal_no?: string; contacts?: ProjectContact[]; extra?: { label: string; value: string }[] }
+export interface Milestone { id: Id; project_id: Id; name: string; due_date: string; description: string | null; done_on: string | null; created_at: string }
 export interface Member { id: Id; project_id: Id; user_id: Id; role: Role; perms: Perms; created_at?: string }
 export interface LoginLog { id: Id; user_id: Id; event: 'logowanie' | 'otwarcie'; device: string | null; at: string }
 export interface Presence { id: Id; last_login_at: string | null; last_seen_at: string | null }
@@ -19,7 +23,10 @@ export interface DocVersion { id: Id; document_id: Id; project_id: Id; label: st
 export type ContractStatus = 'do_przygotowania' | 'w_przygotowaniu' | 'wyslana' | 'podpisana' | 'zakonczona' | 'rozwiazana'
 export interface Contract { id: Id; project_id: Id; number: string | null; kind: 'umowa' | 'zlecenie' | 'aneks'; direction: 'koszt' | 'przychod'; parent_id: Id | null; company_id: Id | null; subject: string; branch: string | null; value_net: number | null; vat_rate: number; currency: string; status: ContractStatus; sent_date: string | null; signed_date: string | null; start_date: string | null; end_date: string | null; retention_pct: number | null; payment_days: number | null; note: string | null; fields: Record<string, string>; document_id: Id | null; source: 'reczne' | 'ai'; confirmed: boolean; created_at: string }
 export interface ContractTemplate { id: Id; name: string; branch: string | null; kind: string; file_path: string; file_name: string; fields: string[]; note: string | null; created_at: string }
-export interface Task { id: Id; project_id: Id; uid: string | null; wbs: string | null; name: string; start_date: string | null; finish_date: string | null; baseline_start: string | null; baseline_finish: string | null; progress: number; is_milestone: boolean; is_summary: boolean; outline_level: number; sort: number }
+export interface Task { id: Id; project_id: Id; uid: string | null; wbs: string | null; name: string; start_date: string | null; finish_date: string | null; baseline_start: string | null; baseline_finish: string | null; progress: number; is_milestone: boolean; is_summary: boolean; outline_level: number; sort: number; /** null = liczone z czasu trwania */ weight: number | null; progress_on: string | null; links: TaskLink[] }
+/** FS: po zakończeniu poprzednika, SS: po jego rozpoczęciu, FF: koniec razem z końcem, SF: koniec po rozpoczęciu. lag w dniach roboczych. */
+export type LinkType = 'FS' | 'SS' | 'FF' | 'SF'
+export interface TaskLink { id: Id; t: LinkType; lag: number }
 export type ScopeStatus = 'do_policzenia' | 'policzone' | 'zapytanie' | 'negocjacje' | 'umowa' | 'wlasne'
 export interface ScopeItem { id: Id; project_id: Id; lp: string | null; branch: string; name: string; description: string | null; unit: string | null; qty: number | null; task_id: Id | null; start_override: string | null; prep_days: number | null; tender_days: number | null; delivery_days: number | null; status: ScopeStatus; owner_id: Id | null; contract_id: Id | null; note: string | null; source: 'reczne' | 'import' | 'ai'; confirmed: boolean; sort: number }
 export interface ScopeCost { id: Id; project_id: Id; budget_net: number | null }
@@ -57,7 +64,7 @@ export interface ChatRead { id: Id; room_id: Id; user_id: Id; last_read_at: stri
 export interface Tables {
   profiles: Profile; org_settings: OrgSettings; projects: Project; project_members: Member; presence: Presence
   companies: Company; drawings: Drawing; drawing_revisions: DrawingRevision; documents: Doc; document_versions: DocVersion
-  contracts: Contract; contract_templates: ContractTemplate; schedule_tasks: Task; scope_items: ScopeItem; scope_costs: ScopeCost
+  contracts: Contract; contract_templates: ContractTemplate; schedule_tasks: Task; scope_items: ScopeItem; scope_costs: ScopeCost; milestones: Milestone
   issues: Issue; issue_comments: IssueComment; alert_states: AlertState; decisions: Decision
   invoices: Invoice; payment_plan: PlanRow; accounting_rows: AccountingRow
   employees: Employee; leaves: Leave; calendar_periods: CalendarPeriod; advances: Advance; advance_items: AdvanceItem
@@ -65,4 +72,4 @@ export interface Tables {
   chat_rooms: ChatRoom; chat_room_members: ChatMember; chat_messages: ChatMessage; chat_reads: ChatRead
 }
 export type TableName = keyof Tables
-export const TABLES: TableName[] = ['profiles', 'org_settings', 'projects', 'project_members', 'presence', 'companies', 'drawings', 'drawing_revisions', 'documents', 'document_versions', 'contracts', 'contract_templates', 'schedule_tasks', 'scope_items', 'scope_costs', 'issues', 'issue_comments', 'alert_states', 'decisions', 'invoices', 'payment_plan', 'accounting_rows', 'employees', 'leaves', 'calendar_periods', 'advances', 'advance_items', 'attachments', 'ai_jobs', 'activity', 'chat_rooms', 'chat_room_members', 'chat_messages', 'chat_reads']
+export const TABLES: TableName[] = ['profiles', 'org_settings', 'projects', 'project_members', 'presence', 'companies', 'drawings', 'drawing_revisions', 'documents', 'document_versions', 'contracts', 'contract_templates', 'schedule_tasks', 'milestones', 'scope_items', 'scope_costs', 'issues', 'issue_comments', 'alert_states', 'decisions', 'invoices', 'payment_plan', 'accounting_rows', 'employees', 'leaves', 'calendar_periods', 'advances', 'advance_items', 'attachments', 'ai_jobs', 'activity', 'chat_rooms', 'chat_room_members', 'chat_messages', 'chat_reads']

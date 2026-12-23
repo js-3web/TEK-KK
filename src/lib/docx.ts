@@ -38,6 +38,7 @@ export const KNOWN_FIELDS: Record<string, string> = {
   zamawiajacy_nazwa: 'Nasza firma', zamawiajacy_nip: 'Nasz NIP', zamawiajacy_adres: 'Nasz adres',
   wykonawca_nazwa: 'Kontrahent', wykonawca_nip: 'NIP kontrahenta', wykonawca_adres: 'Adres kontrahenta', wykonawca_reprezentant: 'Reprezentant kontrahenta',
   inwestycja_nazwa: 'Nazwa inwestycji', inwestycja_adres: 'Adres inwestycji', inwestor: 'Inwestor',
+  inwestycja_dzialki: 'Działki i obręb', inwestycja_obiekt: 'Rodzaj obiektu', umowa_inwestor_numer: 'Numer umowy z inwestorem', pozwolenie_numer: 'Pozwolenie na budowę', pozwolenie_data: 'Data pozwolenia', dziennik_budowy: 'Dziennik budowy',
   wartosc_netto: 'Wartość netto', wartosc_netto_slownie: 'Wartość netto słownie', stawka_vat: 'Stawka VAT', wartosc_brutto: 'Wartość brutto', wartosc_brutto_slownie: 'Wartość brutto słownie',
   data_rozpoczecia: 'Data rozpoczęcia', data_zakonczenia: 'Data zakończenia', kaucja_procent: 'Kaucja (%)', termin_platnosci_dni: 'Termin płatności (dni)',
 }
@@ -50,6 +51,7 @@ export function knownValues(c: Partial<Contract>, co: Company | undefined, p: Pr
     zamawiajacy_nazwa: v(org?.name), zamawiajacy_nip: v(org?.nip), zamawiajacy_adres: v(org?.address),
     wykonawca_nazwa: v(co?.name), wykonawca_nip: v(co?.nip), wykonawca_adres: v(co?.address), wykonawca_reprezentant: v(co?.representative),
     inwestycja_nazwa: v(p?.name), inwestycja_adres: v(p?.address), inwestor: v(p?.client_name),
+    inwestycja_dzialki: v(p?.details?.plots), inwestycja_obiekt: v(p?.details?.object), umowa_inwestor_numer: v(p?.details?.contract_no), pozwolenie_numer: v(p?.details?.permit_no), pozwolenie_data: d(p?.details?.permit_date), dziennik_budowy: v(p?.details?.journal_no),
     wartosc_netto: net === null ? '' : money(net), wartosc_netto_slownie: net === null ? '' : slownie(net), stawka_vat: `${Number(c.vat_rate ?? 23)}%`,
     wartosc_brutto: gross === null ? '' : money(gross), wartosc_brutto_slownie: gross === null ? '' : slownie(gross),
     data_rozpoczecia: d(c.start_date), data_zakonczenia: d(c.end_date), kaucja_procent: v(c.retention_pct), termin_platnosci_dni: v(c.payment_days),

@@ -1,13 +1,14 @@
 // Rozliczenie: podwykonawca, jego umowy, faktury i ile jeszcze zostało.
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Download, Plus } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { exportCsv } from '../lib/csv'
-import { fmt, fmtRange, money, today } from '../lib/dates'
+import { fmt, fmtRange, money } from '../lib/dates'
 import { CONTRACT_KINDS, CONTRACT_STATUS, INVOICE_STATUS } from '../lib/labels'
-import { useLevel, useProject } from '../lib/session'
+import { useLevel, useMe, useProject } from '../lib/session'
 import { pctText, settle, settleContract, type ContractSettle, type PartySettle } from '../lib/settle'
+import { settlementStatement } from '../lib/statements'
 import { useRows } from '../lib/store'
 import type { Contract, Invoice } from '../lib/types'
+import { ExportButtons } from '../ui/exportbtns'
 import { Badge, Chips, Empty, go, hits, plural, useStored, type Tone } from '../ui/ui'
 
 const INV_TONE: Record<Invoice['status'], Tone> = { do_sprawdzenia: 'warn', zgodna: 'ok', rozbieznosc: 'crit' }
@@ -72,7 +73,7 @@ function Party({ p, open, onToggle, projectId, onAdd }: { p: PartySettle; open: 
 }
 
 export function SettlementView({ projectId, onAdd }: { projectId: string; onAdd?: (c: Contract) => void }) {
-  const project = useProject(projectId), lvl = useLevel(projectId)
+  const project = useProject(projectId), lvl = useLevel(projectId), me = useMe()
   const contracts = useRows('contracts', (c) => c.project_id === projectId, [projectId]), invoices = useRows('invoices', (i) => i.project_id === projectId, [projectId]), companies = useRows('companies')
   const [dir, setDir] = useStored<'koszt' | 'przychod'>('rozliczenie-kierunek', 'koszt'), [text, setText] = useState(''), [show, setShow] = useState(''), [open, setOpen] = useState<Set<string>>(new Set())
   const all = useMemo(() => settle(dir, contracts, invoices, companies), [dir, contracts, invoices, companies])
@@ -81,16 +82,13 @@ export function SettlementView({ projectId, onAdd }: { projectId: string; onAdd?
   const total = rows.reduce((s, p) => s + p.total, 0), billed = rows.reduce((s, p) => s + p.billed, 0), outside = rows.reduce((s, p) => s + p.looseNet + p.unsignedBilled, 0)
   const share = (n: number) => (total > 0 ? pctText((n / total) * 100) : '–')
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(k)) n.add(k); return n })
-  const csv = () => exportCsv(`rozliczenie_${project?.code ?? ''}_${today()}.csv`, ['Firma', 'NIP', 'Umowa', 'Przedmiot', 'Status umowy', 'Wartość z aneksami netto', 'Faktura', 'Data faktury', 'Netto', 'Zostało po fakturze', 'Zostało %'],
-    rows.flatMap((p) => [...p.contracts.flatMap((c) => { const base = [p.name, p.nip, c.contract.number, c.contract.subject, CONTRACT_STATUS[c.contract.status], c.total]; const pc = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10)
-      return c.steps.length ? c.steps.map((x) => [...base, x.invoice.number, x.invoice.issue_date, x.invoice.net, x.left, pc(x.leftPct)]) : [[...base, null, null, null, c.left, pc(c.leftPct)]] }),
-    ...p.loose.map((i) => [p.name, p.nip, 'bez umowy', null, null, null, i.number, i.issue_date, i.net, null, null])]))
+  const make = () => settlementStatement(rows, dir, { project, author: me.full_name, filter: [show && { zostalo: 'zostało do zafakturowania', ponad: 'przekroczona umowa', bez: 'faktury poza umową' }[show], text && `szukane: ${text}`].filter(Boolean).join(', ') })
   return <>
     <div className="filters">
       <Chips label="Kogo dotyczy" v={dir} set={(d) => { setDir(d); setOpen(new Set()) }} items={[['koszt', 'Podwykonawcy'], ['przychod', 'Inwestor']]} />
       <input type="search" placeholder="Firma, numer umowy, branża" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} />
       <select aria-label="Pokaż" value={show} onChange={(e) => setShow(e.target.value)}><option value="">Wszyscy</option><option value="zostalo">Zostało do zafakturowania</option><option value="ponad">Przekroczona umowa</option><option value="bez">Faktury poza umową</option></select>
-      <span className="grow" />{rows.length > 1 && <button className="btn ghost sm" onClick={() => setOpen(open.size ? new Set() : new Set(rows.map((p) => p.key)))}>{open.size ? 'Zwiń wszystkie' : 'Rozwiń wszystkie'}</button>}<button className="btn ghost ico" aria-label="Pobierz do Excela" title="Pobierz do Excela" onClick={csv}><Download /></button>
+      <span className="grow" />{rows.length > 1 && <button className="btn ghost sm" onClick={() => setOpen(open.size ? new Set() : new Set(rows.map((p) => p.key)))}>{open.size ? 'Zwiń wszystkie' : 'Rozwiń wszystkie'}</button>}<ExportButtons make={make} disabled={!rows.length} />
     </div>
     {rows.length > 0 && <div className="tiles"><div className="card tile"><b className="num amt">{money(total)}</b>podpisane umowy z aneksami</div><div className="card tile"><b className="num amt">{money(billed)}</b>zafakturowano, {share(billed)}</div><div className="card tile"><b className={'num amt ' + (total - billed < -1 ? 'danger' : '')}>{money(total - billed)}</b>zostało, {share(total - billed)}</div>{outside > 0 && <div className="card tile"><b className="num amt danger">{money(outside)}</b>faktury bez podpisanej umowy</div>}</div>}
     <div className="stack">{rows.map((p) => <Party key={p.key} p={p} projectId={projectId} open={open.has(p.key) || rows.length === 1} onToggle={() => toggle(p.key)} onAdd={lvl('faktury') === 2 ? onAdd : undefined} />)}</div>

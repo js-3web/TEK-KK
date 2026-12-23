@@ -194,6 +194,34 @@ describe('sprawy', () => {
   })
 })
 
+describe('zaawansowanie i kamienie milowe', () => {
+  test('kamienie i dane projektu widzi każdy z projektu, a zmienia tylko administrator', async () => {
+    const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
+    const m = await ins('admin', 'milestones', { project_id: P, name: 'Stan surowy', due_date: day(5), description: 'warunek transzy' })
+    expect(m.error).toBeNull(); expect(m.data.created_by).toBe(id.admin)
+    for (const who of ['prezes', 'kb', 'inz', 'proj'] as const) {
+      expect(await count(who, 'milestones'), who).toBe(1)
+      expect((await ins(who, 'milestones', { project_id: P, name: 'obcy wpis', due_date: day(1) })).error, who).toBeTruthy()
+      await c[who].from('milestones').update({ name: 'podmiana' }).eq('id', m.data.id); await c[who].from('milestones').delete().eq('id', m.data.id)
+      await c[who].from('projects').update({ details: { plots: 'podmiana' } }).eq('id', P)
+    }
+    expect((await c.admin.from('milestones').select('name').eq('id', m.data.id).single()).data?.name).toBe('Stan surowy')
+    expect((await c.admin.from('projects').update({ details: { plots: '1/2' } }).eq('id', P).select('details').single()).data?.details).toEqual({ plots: '1/2' })
+    expect((await c.kb.from('projects').select('details').eq('id', P).single()).data?.details).toEqual({ plots: '1/2' })
+    const keys = async (who: Who) => ((await c[who].rpc('project_alerts', { p: P })).data ?? []).filter((a: { key: string }) => a.key.startsWith('kamien:'))
+    expect(await keys('kb')).toMatchObject([{ severity: 3, ref_table: 'milestones' }]); expect(await keys('proj')).toEqual([])
+    await c.admin.from('milestones').update({ done_on: day(0) }).eq('id', m.data.id); expect(await keys('kb')).toEqual([])
+  })
+  test('wagę i wykonanie zapisuje tylko osoba z edycją harmonogramu, a baza pilnuje wartości', async () => {
+    const t = await ins('admin', 'schedule_tasks', { project_id: P, name: 'Konstrukcja', start_date: '2027-02-01', finish_date: '2027-02-26' })
+    expect(t.data).toMatchObject({ weight: null, links: [], progress_on: null })
+    await c.kb.from('schedule_tasks').update({ progress: 90, weight: 1 }).eq('id', t.data.id)
+    expect((await c.kb.from('schedule_tasks').select('progress,weight').eq('id', t.data.id).single()).data).toEqual({ progress: 0, weight: null })
+    expect((await c.admin.from('schedule_tasks').update({ weight: -1 }).eq('id', t.data.id)).error).toBeTruthy()
+    expect((await c.admin.from('schedule_tasks').update({ weight: 40, progress: 25 }).eq('id', t.data.id).select().single()).data).toMatchObject({ weight: 40, progress: 25 })
+  })
+})
+
 describe('pieniądze', () => {
   test('umowy, faktury i budżet niewidoczne dla KB, inżyniera i projektanta', async () => {
     const k = (await ins('admin', 'contracts', { project_id: P, number: 'U/1', subject: 'Żelbet', value_net: 1000, status: 'podpisana' })).data

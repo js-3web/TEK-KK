@@ -275,12 +275,14 @@ export const pendingBlob = (path: string) => idb.get<Blob>('blobs', path)
 /** Wartości domyślne z bazy, potrzebne zanim serwer odeśle zapisany wiersz. */
 function defaults(table: TableName): Record<string, unknown> {
   switch (table) {
+    case 'projects': return { settings: {}, details: {}, is_demo: false }
+    case 'milestones': return { description: null, done_on: null }
     case 'issues': return { num: null, kind: 'uwaga', status: 'nowa', weight: 2, page: 1, is_private: false }
     case 'drawings': return { archived: false, current_revision_id: null }
     case 'documents': return { current_version_id: null, visibility: [] }
     case 'contracts': return { kind: 'umowa', direction: 'koszt', status: 'do_przygotowania', vat_rate: 23, currency: 'PLN', fields: {} }
     case 'scope_items': return { status: 'do_policzenia', branch: '', source: 'reczne', confirmed: true, sort: 0 }
-    case 'schedule_tasks': return { progress: 0, is_milestone: false, is_summary: false, outline_level: 1, sort: 0 }
+    case 'schedule_tasks': return { progress: 0, is_milestone: false, is_summary: false, outline_level: 1, sort: 0, weight: null, progress_on: null, links: [] }
     case 'decisions': return { num: null, status: 'do_potwierdzenia', ai_state: 'brak', source: 'inne' }
     case 'invoices': return { kind: 'VAT', currency: 'PLN', status: 'do_sprawdzenia', source: 'reczna' }
     case 'payment_plan': return { skipped: false, invoice_id: null }

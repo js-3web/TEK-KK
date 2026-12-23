@@ -43,3 +43,27 @@ export async function reportPdf(r: Report, logo: string | null): Promise<Blob> {
     pageBreakBefore: (node: { headlineLevel?: number }, near: { getFollowingNodesOnPage: () => unknown[] }) => node.headlineLevel === 1 && near.getFollowingNodesOnPage().length === 0,
   }).getBlob()
 }
+
+// ---------- zestawienia tabelaryczne ----------
+export interface PdfTables {
+  title: string; meta: [string, string][]; note?: string; author: string; date: string; landscape: boolean
+  tables: { name: string; widths: (number | '*')[]; right: boolean[]; head: string[]; rows: { kind?: 'group' | 'sum'; cells: string[] }[] }[]
+}
+export async function tablesPdf(r: PdfTables, logo: string | null): Promise<Blob> {
+  const small = { ...line, paddingTop: () => 3.5, paddingBottom: () => 3.5, paddingLeft: () => 4, paddingRight: () => 4 }
+  const cell = (text: string, right: boolean, more: object = {}) => ({ text, alignment: right ? 'right' : 'left', ...(right ? { noWrap: true } : {}), ...more })
+  return pdfMake.createPdf({
+    pageSize: 'A4', pageOrientation: r.landscape ? 'landscape' : 'portrait', pageMargins: [36, 36, 36, 44], info: { title: r.title, author: r.author }, defaultStyle: { font: 'Roboto', fontSize: 8.5, color: INK, lineHeight: 1.12 },
+    footer: (p: number, all: number) => ({ margin: [36, 14, 36, 0], fontSize: 8, color: MUTED, columns: [{ text: `${r.title}, wygenerowano ${r.date}, ${r.author}` }, { text: `Strona ${p} z ${all}`, alignment: 'right', width: 80 }] }),
+    content: [
+      { columns: [{ width: '*', text: r.title, fontSize: 18, bold: true, margin: [0, 8, 0, 0] }, logo ? { image: logo, width: 92 } : { text: '', width: 1 }] },
+      { margin: [0, 10, 0, 14], layout: 'noBorders', fontSize: 9.5, table: { widths: [80, '*'], body: r.meta.map(([l, v]) => [{ text: l, color: MUTED }, v]) } },
+      ...r.tables.flatMap((t) => [t.name && { text: t.name, fontSize: 12.5, bold: true, margin: [0, 6, 0, 6], headlineLevel: 1 }, { layout: small, margin: [0, 0, 0, 14], table: { headerRows: 1, dontBreakRows: true, keepWithHeaderRows: 1, widths: t.widths, body: [
+        t.head.map((h, i) => ({ text: h, bold: true, fontSize: 8, color: MUTED, fillColor: '#f4f6f8', alignment: t.right[i] ? 'right' : 'left' })),
+        ...t.rows.map((x) => x.kind === 'group' ? [{ text: x.cells[0], bold: true, colSpan: t.head.length, fillColor: '#faf5f2', color: DEEP }, ...t.head.slice(1).map(() => '')] : x.cells.map((c, i) => cell(c, t.right[i], x.kind === 'sum' ? { bold: true, fillColor: '#f4f6f8' } : {}))),
+      ] } }]).filter(Boolean),
+      r.note && { text: r.note, fontSize: 8, color: MUTED },
+    ].filter(Boolean),
+    pageBreakBefore: (node: { headlineLevel?: number }, near: { getFollowingNodesOnPage: () => unknown[] }) => node.headlineLevel === 1 && near.getFollowingNodesOnPage().length < 12,
+  }).getBlob()
+}

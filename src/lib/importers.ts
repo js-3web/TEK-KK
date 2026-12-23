@@ -2,7 +2,7 @@
 import { iso } from './dates'
 import { parseCsv } from './csv'
 import { ext } from './files'
-import type { Task } from './types'
+import type { LinkType, Task } from './types'
 
 export type Cell = string | number | boolean | Date | null
 export async function readTable(file: File): Promise<Cell[][]> {
@@ -66,14 +66,17 @@ export function guessColumns(rows: Cell[][], fields: FieldDef[]): { header: numb
   return best
 }
 
-export type ImportedTask = Pick<Task, 'uid' | 'wbs' | 'name' | 'start_date' | 'finish_date' | 'baseline_start' | 'baseline_finish' | 'progress' | 'is_milestone' | 'is_summary' | 'outline_level' | 'sort'>
+export type ImportedTask = Pick<Task, 'uid' | 'wbs' | 'name' | 'start_date' | 'finish_date' | 'baseline_start' | 'baseline_finish' | 'progress' | 'is_milestone' | 'is_summary' | 'outline_level' | 'sort'> & {
+  /** poprzedniki z pliku: numer UID (MS Project) albo Lp (Excel); przy zapisie zamieniamy je na nasze identyfikatory */
+  preds?: { ref: string; t: LinkType; lag: number }[]
+}
 export function parseMsProject(xml: string): ImportedTask[] {
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
   if (doc.getElementsByTagName('parsererror').length || doc.documentElement.localName !== 'Project') throw new Error('To nie jest harmonogram MS Project zapisany jako XML')
   const kid = (el: Element, n: string) => [...el.children].find((c) => c.localName === n)
   const t = (el: Element, n: string) => kid(el, n)?.textContent?.trim() ?? ''
   const day = (s: string) => (/^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null)
-  const out: ImportedTask[] = []
+  const out: ImportedTask[] = [], KIND: LinkType[] = ['FF', 'FS', 'SF', 'SS'], perDay = Number(t(doc.documentElement, 'MinutesPerDay')) || 480
   for (const el of kid(doc.documentElement, 'Tasks')?.children ?? []) {
     const name = t(el, 'Name')
     if (el.localName !== 'Task' || !name || t(el, 'UID') === '0' || t(el, 'IsNull') === '1') continue
@@ -84,6 +87,8 @@ export function parseMsProject(xml: string): ImportedTask[] {
       baseline_start: bl ? day(t(bl, 'Start')) : null, baseline_finish: bl ? day(t(bl, 'Finish')) : null,
       progress: Math.min(100, Math.max(0, Math.round(Number(t(el, 'PercentComplete')) || 0))),
       is_milestone: t(el, 'Milestone') === '1', is_summary: t(el, 'Summary') === '1', outline_level: Number(t(el, 'OutlineLevel')) || 1, sort: out.length,
+      // LinkLag jest w dziesiątych częściach minuty; formaty 19 i 20 to procenty, ich nie przeliczamy
+      preds: [...el.children].filter((c) => c.localName === 'PredecessorLink' && t(c, 'CrossProject') !== '1').map((c) => ({ ref: t(c, 'PredecessorUID'), t: KIND[Number(t(c, 'Type') || 1)] ?? 'FS', lag: ['19', '20'].includes(t(c, 'LagFormat')) ? 0 : Math.round(Number(t(c, 'LinkLag') || 0) / 10 / perDay) })),
     })
   }
   if (!out.length) throw new Error('W pliku nie ma żadnych zadań')
