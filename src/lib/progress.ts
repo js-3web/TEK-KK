@@ -83,6 +83,49 @@ export function computeProgress(tasks: Task[], now: string): Progress {
   const entries = tasks.map((t) => t.progress_on).filter(Boolean).sort() as string[]
   return { rows, done: all((x) => x.done), plan: all((x) => x.plan), hasOwnWeights: tasks.some((t) => t.weight !== null && t.weight !== undefined), lastEntry: entries[entries.length - 1] ?? null }
 }
+// ---------- wagi z budżetów ----------
+export interface BudgetWeights {
+  /** tylko zadania bez podzadań: skąd wzięła się waga */
+  rows: Map<string, { weight: number | null; from: 'budzet' | 'grupa' | 'szacunek' | 'brak' }>
+  /** zadania z pracą do wykonania, które nie mają żadnego budżetu */ rest: string[]
+}
+/**
+ * Waga zadania to jego udział w budżecie, w skali do 100. Budżet przypisany do grupy dzielimy między jej zadania
+ * bez własnego budżetu, według dni roboczych. Zadania bez budżetu dostają szacunek: swoje dni razy średni budżet
+ * na dzień. Bez tego skala złotówkowa mieszałaby się z dniami albo te zadania znikałyby z wyniku.
+ */
+export function weightsFromBudgets(tasks: Task[], budgets: Map<string, number>, now: string, guess = true): BudgetWeights {
+  const kids = childrenOf(tasks), cal = calendarFor(tasks, now), group = (t: Task) => !!kids.get(t.id)?.length
+  const inside = (t: Task): Task[] => (group(t) ? kids.get(t.id)!.flatMap(inside) : [t]), leaves = kids.get(null)!.flatMap(inside)
+  const days = new Map(leaves.map((t) => { const { s, f } = spanOf(t); return [t.id, t.is_milestone || !s ? 0 : Math.max(1, cal.end(f) - cal.start(s))] })), sum = (list: Task[], f: (t: Task) => number) => list.reduce((x, t) => x + f(t), 0)
+  const value = new Map<string, number>(), rows: BudgetWeights['rows'] = new Map()
+  // od najgłębszych: budżet zadania i podgrupy ma pierwszeństwo przed budżetem grupy nad nimi
+  for (const t of tasks.filter((x) => (budgets.get(x.id) ?? 0) > 0).sort((a, b) => b.outline_level - a.outline_level)) {
+    const all = inside(t), free = all.filter((x) => !value.has(x.id) && days.get(x.id)! > 0), to = free.length ? free : all
+    const part = (x: Task) => (free.length ? days.get(x.id)! : value.get(x.id) ?? 0), total = sum(to, part)
+    for (const x of to) {
+      if (!value.has(x.id)) rows.set(x.id, { weight: null, from: group(t) ? 'grupa' : 'budzet' })
+      value.set(x.id, (value.get(x.id) ?? 0) + budgets.get(t.id)! * (total > 0 ? part(x) / total : 1 / to.length))
+    }
+  }
+  const known = leaves.filter((t) => value.has(t.id)), rest = leaves.filter((t) => !value.has(t.id) && days.get(t.id)! > 0)
+  const perDay = sum(known, (t) => value.get(t.id)!) / (sum(known, (t) => days.get(t.id)!) || Infinity)
+  for (const t of rest) { value.set(t.id, guess ? days.get(t.id)! * perDay : 0); rows.set(t.id, { weight: null, from: 'szacunek' }) }
+  const total = sum(leaves, (t) => value.get(t.id) ?? 0)
+  for (const t of leaves) {
+    const v = value.get(t.id), r = rows.get(t.id) ?? { weight: null, from: 'brak' as const }
+    rows.set(t.id, { ...r, weight: v === undefined ? null : v > 0 ? Math.max(0.01, Math.round((v / total) * 1e4) / 100) : 0 })
+  }
+  return { rows, rest: rest.map((t) => t.id) }
+}
+/** Zadania bez wagi (liczone w dniach) obok zadań z wpisaną wagą, np. dodane przy ponownym wczytaniu harmonogramu. */
+export function withoutWeight(tasks: Task[]): Task[] {
+  const kids = childrenOf(tasks), own = (t: Task) => t.weight !== null && t.weight !== undefined, out: Task[] = []
+  let set = 0
+  const walk = (list: Task[]) => { for (const t of list) { if (kids.get(t.id)?.length) { if (!own(t)) walk(kids.get(t.id)!) } else if (own(t)) set++; else if (!t.is_milestone && (t.start_date || t.finish_date)) out.push(t) } }
+  walk(kids.get(null)!)
+  return set > out.length ? out : []
+}
 /** Pełne 100% dopiero wtedy, gdy naprawdę wszystko jest zrobione. */
 export const pct100 = (x: number) => { const n = Math.round(x * 1e6) / 1e6; return n > 99 && n < 100 ? 99 : n > 0 && n < 1 ? 1 : Math.round(n) }
 

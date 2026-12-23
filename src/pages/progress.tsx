@@ -1,12 +1,12 @@
 // Zaawansowanie prac: procenty i wagi (Harmonogram) oraz podsumowanie ze ścieżką krytyczną (Pulpit).
-import { AlertTriangle, CheckCircle2, Flag, Pencil, Plus, Route, X } from 'lucide-react'
+import { AlertTriangle, Calculator, CheckCircle2, Flag, Pencil, Plus, Route, X } from 'lucide-react'
 import { useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { diffDays, fmt, fmtRange, today } from '../lib/dates'
-import { computeProgress, criticalPath, dependsOn, LINK_LABELS, pct100, type Critical, type Progress } from '../lib/progress'
+import { diffDays, fmt, fmtRange, qtyText, today } from '../lib/dates'
+import { computeProgress, criticalPath, dependsOn, LINK_LABELS, pct100, weightsFromBudgets, withoutWeight, type Critical, type Progress } from '../lib/progress'
 import { useLevel, useProject } from '../lib/session'
-import { update, useRows } from '../lib/store'
+import { saveMany, update, useRows } from '../lib/store'
 import type { LinkType, Milestone, Task, TaskLink } from '../lib/types'
-import { Badge, Chips, Empty, forms, go, Num, plural, Sel, useStored } from '../ui/ui'
+import { Badge, Chips, Empty, FormModal, forms, go, Num, plural, Sel, toast, useStored } from '../ui/ui'
 
 const ZERO: Progress = { rows: new Map(), done: 0, plan: 0, hasOwnWeights: false, lastEntry: null }
 /** Wspólne obliczenia dla Pulpitu, wykresu i zakładki, żeby wszędzie była ta sama liczba. */
@@ -69,14 +69,53 @@ function CellNum({ v, set, col, label, placeholder, max, disabled }: { v: number
   return <span onBlur={commit}><Num dec={max === 100 ? 0 : 2} v={t ? t.n : v} set={(n) => setT({ n })} disabled={disabled} data-col={col} aria-label={label} placeholder={placeholder} onKeyDown={next} enterKeyHint="next" /></span>
 }
 const share = (n: number) => (n > 0 && n < 0.05 ? '<0,1' : n.toFixed(1).replace('.', ',').replace(',0', '')) + '%'
-export function ProgressView({ projectId, edit, onImport }: { projectId: string; edit: boolean; onImport: () => void }) {
-  const { tasks, prog, crit } = useProgress(projectId), [only, setOnly] = useStored<'wszystko' | 'teraz'>('postep-tryb', 'wszystko'), t = today()
+/** Zapisuje same wagi. Nazwa i projekt są w wierszu tylko dlatego, że baza wymaga ich przy zapisie paczką. */
+const saveWeights = (list: Task[]) => saveMany('schedule_tasks', list.map(({ id, project_id, name, weight }) => ({ id, project_id, name, weight })))
+
+/** Podgląd wag wyliczonych z budżetów zakresu. Do zapisu nic się nie zmienia. */
+function BudgetWeightsForm({ projectId, tasks, prog, onClose, onScope, onSaved }: { projectId: string; tasks: Task[]; prog: Progress; onClose: () => void; onScope: () => void; onSaved: (before: Task[]) => void }) {
+  const items = useRows('scope_items', (s) => s.project_id === projectId, [projectId]), costs = useRows('scope_costs', (c) => c.project_id === projectId, [projectId]), [rest, setRest] = useState<'szacunek' | 'zero'>('szacunek')
+  const m = useMemo(() => {
+    const cost = new Map(costs.map((c) => [c.id, Number(c.budget_net ?? 0)])), priced = items.filter((s) => cost.get(s.id)! > 0), ids = new Set(tasks.map((x) => x.id)), budgets = new Map<string, number>()
+    const good = priced.filter((s) => s.confirmed && s.task_id && ids.has(s.task_id)), loose = priced.filter((s) => s.confirmed && !good.includes(s)), sum = (list: typeof priced) => list.reduce((x, s) => x + cost.get(s.id)!, 0)
+    for (const s of good) budgets.set(s.task_id!, (budgets.get(s.task_id!) ?? 0) + cost.get(s.id)!)
+    const w = weightsFromBudgets(tasks, budgets, today(), rest === 'szacunek'), next = tasks.map((x) => ({ ...x, weight: w.rows.get(x.id)?.weight ?? null }))
+    // w wierszu grupy pokazujemy sumę budżetów ze środka
+    const inside = new Map<string, number>(), above: Task[] = []
+    for (const x of tasks) { while (above.length && above[above.length - 1].outline_level >= x.outline_level) above.pop(); above.push(x); for (const g of above) inside.set(g.id, (inside.get(g.id) ?? 0) + (budgets.get(x.id) ?? 0)) }
+    return { any: good.length > 0, loose, looseSum: sum(loose), waiting: priced.filter((s) => !s.confirmed).length, w, next, after: computeProgress(next, today()), inside }
+  }, [items, costs, tasks, rest])
+  const typed = tasks.filter((x) => x.weight !== null && x.weight !== undefined).length, leaves = [...m.w.rows.values()].filter((r) => r.from !== 'brak').length, base = Math.min(...tasks.map((x) => x.outline_level))
+  const save = () => { const before = tasks.filter((x, i) => (x.weight ?? null) !== m.next[i].weight), ids = new Set(before.map((x) => x.id)); saveWeights(m.next.filter((x) => ids.has(x.id))); onSaved(before); toast('Zapisano wagi'); onClose() }
+  if (!m.any) return <FormModal title="Wagi z budżetów zakresu" w={520} onClose={onClose} save="Przejdź do zakresu" onSave={onScope}><p>{m.loose.length ? `Budżet ma ${plural(m.loose.length, 'pozycja', 'pozycje', 'pozycji')} zakresu, ale żadna nie jest przypisana do zadania z harmonogramu. Otwórz pozycję w zakładce „Zakres” i wybierz zadanie.` : 'Nie ma z czego liczyć. W zakładce „Zakres” wpisz przy pozycjach budżet netto i wybierz zadanie z harmonogramu.'}</p></FormModal>
+  return <FormModal title="Wagi z budżetów zakresu" w={780} onClose={onClose} save="Zapisz wagi" onSave={save}><div className="stack">
+    <p>Im większy budżet, tym większa waga. Wagi sumują się do 100, więc waga 25 to ćwierć projektu.</p>
+    <div className="row wrap" style={{ gap: '4px 18px', alignItems: 'baseline' }}><span>Zaawansowanie projektu teraz <b className="num">{pct100(prog.done)}%</b></span><span>po zmianie <b className="big num">{pct100(m.after.done)}%</b></span></div>
+    {m.loose.length > 0 && <div className="note warn row wrap"><span className="grow">{plural(m.loose.length, 'pozycja', 'pozycje', 'pozycji')} z budżetem ({qtyText(Math.round(m.looseSum))} zł) nie {forms(m.loose.length, 'ma', 'mają', 'ma')} zadania w harmonogramie, więc nie {forms(m.loose.length, 'wchodzi', 'wchodzą', 'wchodzi')} do wag: {m.loose.slice(0, 3).map((s) => s.name).join(', ')}{m.loose.length > 3 && ' i inne'}.</span><button type="button" className="btn sm" onClick={onScope}>Przypisz</button></div>}
+    {m.waiting > 0 && <div className="note">Pominąłem {plural(m.waiting, 'pozycję', 'pozycje', 'pozycji')} od Claude, bo {forms(m.waiting, 'czeka', 'czekają', 'czeka')} na potwierdzenie.</div>}
+    {m.w.rest.length > 0 && <div className="stack s"><span><b>{m.w.rest.length} z {leaves} zadań nie ma budżetu.</b> {m.w.rest.length * 2 > leaves ? 'To większość, więc wynik będzie tylko orientacyjny. ' : ''}Co z nimi zrobić?</span>
+      <Chips label="Zadania bez budżetu" v={rest} set={setRest} items={[['szacunek', 'Oszacuj z dni roboczych'], ['zero', 'Daj wagę 0']]} /></div>}
+    <div className="card tw"><table className="cards ptable"><thead><tr><th>Zakres</th><th className="right">Budżet netto</th><th className="right">Udział teraz</th><th className="right">Udział po zmianie</th></tr></thead>
+      <tbody>{tasks.map((x) => { const r = prog.rows.get(x.id)!, a = m.after.rows.get(x.id)!, from = m.w.rows.get(x.id)?.from, sum = m.inside.get(x.id) ?? 0
+        return <tr key={x.id} className={r.group ? 'grp' : ''}><td className="wide" style={{ '--lvl': x.outline_level - base } as CSSProperties}><span className="ptask">{r.group ? <b>{x.name}</b> : x.name}</span></td>
+          <td className="right num" data-l="Budżet">{sum > 0 ? `${qtyText(Math.round(sum))} zł` : <span className="small muted">{from === 'grupa' ? 'część budżetu grupy' : from === 'szacunek' ? (rest === 'szacunek' ? 'szacunek z dni' : 'brak') : '–'}</span>}</td>
+          <td className="right num nowrap muted" data-l="Teraz">{share(r.share)}</td><td className="right num nowrap" data-l="Po zmianie"><b>{share(a.share)}</b></td></tr> })}</tbody></table></div>
+    <p className="small muted">{typed > 0 && `Zastąpi ${plural(typed, 'wpisaną wagę', 'wpisane wagi', 'wpisanych wag')}. `}Po zapisie każdą wagę możesz poprawić w tabeli. Wagi widzi każdy, kto widzi harmonogram: nie pozna kwot, ale pozna proporcje budżetu.</p>
+  </div></FormModal>
+}
+
+export function ProgressView({ projectId, edit, onImport, onScope }: { projectId: string; edit: boolean; onImport: () => void; onScope: () => void }) {
+  const { tasks, prog, crit } = useProgress(projectId), [only, setOnly] = useStored<'wszystko' | 'teraz'>('postep-tryb', 'wszystko'), t = today(), money = useLevel(projectId)('umowy') > 0
+  const [calc, setCalc] = useState(false), [before, setBefore] = useState<Task[] | null>(null), plain = useMemo(() => (edit ? withoutWeight(tasks) : []), [tasks, edit])
   if (!tasks.length) return <div className="card"><Empty title="Najpierw wczytaj harmonogram" action={edit && <button className="btn pri" onClick={onImport}>Wczytaj harmonogram</button>}>Zaawansowanie wpisujesz przy zadaniach z harmonogramu.</Empty></div>
   const current = (x: Task) => !prog.rows.get(x.id)!.group && x.progress < 100 && (x.progress > 0 || (!!x.start_date && x.start_date <= t))
   const list = only === 'teraz' ? tasks.filter(current) : tasks, n = tasks.filter(current).length, base = Math.min(...tasks.map((x) => x.outline_level))
   return <>
     <div className="card pad" style={{ marginBottom: 14 }}><Overall projectId={projectId} prog={prog} crit={crit} /></div>
-    <div className="filters"><Chips label="Pokaż" v={only} set={setOnly} items={[['wszystko', 'Cały harmonogram'], ['teraz', `W toku i spóźnione (${n})`]]} /></div>
+    <div className="filters"><Chips label="Pokaż" v={only} set={setOnly} items={[['wszystko', 'Cały harmonogram'], ['teraz', `W toku i spóźnione (${n})`]]} /><span className="grow" />{edit && money && <button className="btn" onClick={() => setCalc(true)}><Calculator />Wagi z budżetów</button>}</div>
+    {before && <div className="note row wrap" style={{ marginBottom: 12 }}><span className="grow">Wagi są wyliczone z budżetów. Możesz je teraz poprawić w tabeli.</span><button className="btn sm" onClick={() => { saveWeights(before); setBefore(null); toast('Przywrócono poprzednie wagi') }}>Przywróć poprzednie</button><button className="btn ghost ico sm" aria-label="Ukryj" onClick={() => setBefore(null)}><X /></button></div>}
+    {plain.length > 0 && <div className="note warn" style={{ marginBottom: 12 }}>{plural(plain.length, 'zadanie nie ma', 'zadania nie mają', 'zadań nie ma')} wagi i {forms(plain.length, 'liczy', 'liczą', 'liczy')} się z dni roboczych, a reszta ma wagi w innej skali: {plain.slice(0, 3).map((x) => x.name).join(', ')}{plain.length > 3 && ' i inne'}. Wpisz {forms(plain.length, 'mu', 'im', 'im')} wagę{money && ' albo wylicz wagi z budżetów jeszcze raz'}.</div>}
+    {calc && <BudgetWeightsForm projectId={projectId} tasks={tasks} prog={prog} onClose={() => setCalc(false)} onScope={onScope} onSaved={setBefore} />}
     <div className="card tw"><table className="cards ptable"><thead><tr><th>Zakres</th><th className="right">Waga</th><th className="right">Udział w projekcie</th><th className="right">Wykonanie, %</th><th style={{ width: '24%' }}>Wobec planu</th></tr></thead>
       <tbody>{list.map((x) => { const r = prog.rows.get(x.id)!, behind = r.plan - r.done, tone = r.done >= 100 ? 'muted' : behind >= 10 ? 'danger' : 'muted'
         return <tr key={x.id} className={r.group ? 'grp' : ''}>
@@ -86,7 +125,7 @@ export function ProgressView({ projectId, edit, onImport }: { projectId: string;
           <td className="right" data-l="Wykonanie, %">{r.group || !edit ? <b className="num">{pct100(r.done)}%</b> : <CellNum v={x.progress} max={100} set={(p) => update('schedule_tasks', x.id, { progress: Math.round(p ?? 0), progress_on: today() })} col="wykonanie" label={`Wykonanie w procentach: ${x.name}`} />}</td>
           <td className="pcell"><Meter done={r.done} plan={r.plan} /><span className={'small num ' + tone}>{r.done >= 100 ? 'zakończone' : r.plan === 0 ? 'jeszcze nie w planie' : `plan ${pct100(r.plan)}%`}</span></td>
         </tr> })}</tbody></table>{!list.length && <Empty title="Nic nie jest teraz w toku" />}</div>
-    <p className="small muted" style={{ marginTop: 10 }}>{edit ? 'Szara liczba w polu Waga to waga wyliczona z liczby dni roboczych. Wpisz własną, żeby zakres ważył więcej albo mniej, a wyczyść pole, żeby wrócić do wyliczonej. Waga grupy dzieli się na zadania w środku.' : 'Waga mówi, jak mocno zakres wpływa na zaawansowanie całego projektu.'}</p>
+    <p className="small muted" style={{ marginTop: 10 }}>{edit ? 'Szara liczba w polu Waga to waga wyliczona z liczby dni roboczych, a w grupie suma wag ze środka. Wpisz własną, żeby zakres ważył więcej albo mniej, a wyczyść pole, żeby wrócić do wyliczonej. Waga grupy dzieli się na zadania w środku.' : 'Waga mówi, jak mocno zakres wpływa na zaawansowanie całego projektu.'}</p>
   </>
 }
 

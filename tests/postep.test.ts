@@ -2,7 +2,7 @@
 // Zaawansowanie ważone, ścieżka krytyczna, poprzedniki i zestawienia faktur.
 import { describe, expect, it } from 'vitest'
 import { parseMsProject } from '../src/lib/importers'
-import { computeProgress, criticalPath, dependsOn, parsePredecessors, pct100 } from '../src/lib/progress'
+import { computeProgress, criticalPath, dependsOn, parsePredecessors, pct100, weightsFromBudgets, withoutWeight } from '../src/lib/progress'
 import { settle } from '../src/lib/settle'
 import { statementXlsx } from '../src/lib/statement'
 import { invoicesStatement, planStatement, settlementStatement } from '../src/lib/statements'
@@ -41,6 +41,46 @@ describe('zaawansowanie ważone', () => {
     expect(computeProgress([{ ...A(), progress: 40 }, task('M', '2027-02-19', '2027-02-19', { is_milestone: true })], '2027-02-01').done).toBeCloseTo(40)
     expect(computeProgress([{ ...A(), weight: 0, progress: 40 }], '2027-02-01').done).toBeCloseTo(40)
     expect(pct100(99.7)).toBe(99); expect(pct100(99.99999999999)).toBe(100); expect(pct100(0.2)).toBe(1); expect(pct100(0)).toBe(0)
+  })
+})
+
+describe('wagi z budżetów', () => {
+  const NOW = '2027-02-01', kid = { outline_level: 2 }
+  const put = (tasks: Task[], w: ReturnType<typeof weightsFromBudgets>) => tasks.map((t) => ({ ...t, weight: w.rows.get(t.id)?.weight ?? null }))
+  it('waga to udział w budżecie w skali do 100', () => {
+    const list = [{ ...A(), progress: 100 }, B()], w = weightsFromBudgets(list, new Map([['A', 750000], ['B', 250000]]), NOW)
+    expect(w.rows.get('A')).toEqual({ weight: 75, from: 'budzet' }); expect(w.rows.get('B')!.weight).toBe(25); expect(w.rest).toEqual([])
+    expect(computeProgress(put(list, w), NOW).done).toBeCloseTo(75)
+  })
+  it('zadanie bez budżetu: szacunek z dni albo zero', () => {
+    const list = [A(), B(), task('M', '2027-02-19', '2027-02-19', { is_milestone: true, weight: 7 })], b = new Map([['A', 100000]]) // 5 dni = 100 tys., więc 10 dni = 200 tys.
+    const w = weightsFromBudgets(list, b, NOW)
+    expect(w.rows.get('A')!.weight).toBe(33.33); expect(w.rows.get('B')).toEqual({ weight: 66.67, from: 'szacunek' }); expect(w.rows.get('M')).toEqual({ weight: null, from: 'brak' }); expect(w.rest).toEqual(['B'])
+    const z = weightsFromBudgets(list, b, NOW, false); expect(z.rows.get('A')!.weight).toBe(100); expect(z.rows.get('B')!.weight).toBe(0)
+  })
+  it('budżet grupy dzieli się na jej zadania bez własnego budżetu, według dni', () => {
+    const list = [task('G', '2027-02-01', '2027-02-19', { is_summary: true, weight: 30 }), { ...A(), ...kid }, B(kid), task('C', '2027-02-01', '2027-02-05', kid), task('D', '2027-02-01', '2027-02-05')]
+    const w = weightsFromBudgets(list, new Map([['G', 300], ['C', 500], ['D', 200]]), NOW)
+    expect([...w.rows].map(([id, r]) => [id, r.weight, r.from])).toEqual(expect.arrayContaining([['A', 10, 'grupa'], ['B', 20, 'grupa'], ['C', 50, 'budzet'], ['D', 20, 'budzet']]))
+    expect(w.rows.has('G')).toBe(false); expect(computeProgress(put(list, w), NOW).rows.get('G')).toMatchObject({ share: 80, weight: 80 }) // stara waga grupy znika
+  })
+  it('gdy całe wnętrze grupy ma budżety, budżet grupy powiększa je proporcjonalnie', () => {
+    const w = weightsFromBudgets([task('G', '2027-02-01', '2027-02-19', { is_summary: true }), { ...A(), ...kid }, B(kid)], new Map([['G', 100], ['A', 100], ['B', 300]]), NOW)
+    expect(w.rows.get('A')!.weight).toBe(25); expect(w.rows.get('B')!.weight).toBe(75)
+  })
+  it('podgrupa ma pierwszeństwo przed grupą nad nią, a grupa samych kamieni nie psuje liczb', () => {
+    const list = [task('G', '2027-02-01', '2027-02-19', { is_summary: true }), task('H', '2027-02-01', '2027-02-05', { is_summary: true, outline_level: 2 }), { ...A(), outline_level: 3 }, B(kid), task('K', '2027-02-19', '2027-02-19', { is_summary: true }), task('M', '2027-02-19', '2027-02-19', { is_milestone: true, ...kid })]
+    const w = weightsFromBudgets(list, new Map([['G', 60], ['H', 30], ['K', 10]]), NOW)
+    expect([w.rows.get('A')!.weight, w.rows.get('B')!.weight, w.rows.get('M')!.weight]).toEqual([30, 60, 10])
+  })
+  it('bez budżetów nie powstają błędne liczby', () => {
+    const w = weightsFromBudgets([A(), task('X', '', '', { start_date: null, finish_date: null })], new Map(), NOW)
+    expect(w.rows.get('A')!.weight).toBe(0); expect(w.rows.get('X')!.weight).toBeNull()
+  })
+  it('wskazuje zadania w innej skali po ponownym wczytaniu harmonogramu', () => {
+    const list = [{ ...A(), weight: 40 }, B({ weight: 60 }), task('N', '2027-02-01', '2027-02-05')]
+    expect(withoutWeight(list).map((t) => t.id)).toEqual(['N']); expect(withoutWeight([A(), B({ weight: 5 }), task('N', '2027-02-01', '2027-02-05')])).toEqual([])
+    expect(withoutWeight([{ ...A(), weight: 40 }, B({ weight: 60 }), task('G', '2027-02-01', '2027-02-05', { weight: 9 }), task('N', '2027-02-01', '2027-02-05', kid)])).toEqual([])
   })
 })
 
