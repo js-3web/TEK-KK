@@ -29,9 +29,17 @@ export function AnonymizerPage({ projectId }: { projectId: string }) {
   </>
 }
 
+const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 function Busy() {
-  const s = useAnon()
-  return <div className="card pad stack an-busy" role="status"><b>{s.busy}</b><progress max={s.total || undefined} value={s.total ? s.done : undefined} /><p className="small muted">Pliki są przetwarzane na tym urządzeniu. Skan zajmuje kilka sekund na stronę. Nie zamykaj tej karty.</p></div>
+  const s = useAnon(), [now, setNow] = useState(Date.now), [asked, setAsked] = useState('')
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  useEffect(() => setAsked(''), [s.moved])
+  const still = now - s.moved, stop = (all: boolean) => { anon.interrupt(all); setAsked(all ? 'Kończę. Pokażę wszystko, co jest już gotowe.' : 'Przechodzę dalej, bez czekania na ten plik.') }
+  return <div className="card pad stack an-busy"><b role="status">{s.busy}</b><progress max={s.total || undefined} value={s.total ? s.done : undefined} />
+    <p className="small muted">Trwa {mmss(Math.max(0, now - s.since))}. Pliki są przetwarzane na tym urządzeniu. Skan zajmuje od kilku do kilkunastu sekund na stronę. Nie zamykaj tej karty.</p>
+    {still > 25_000 && /skan/.test(s.busy) && <div className="note">Trudna strona, czytam ją od {mmss(still)}. Program sam odpuści po kilku minutach: zasłoni ją w całości, pokaże na liście uwag i pójdzie dalej.</div>}
+    {asked ? <p className="small">{asked}</p> : <div className="row wrap"><button className="btn" onClick={() => stop(false)}>Nie czekaj na ten plik</button><button className="btn" onClick={() => stop(true)}>Zakończ i pokaż, co gotowe</button></div>}
+  </div>
 }
 
 function Start() {
@@ -170,7 +178,7 @@ function PageView({ doc, page, look, toggle }: { doc: DocView; page: number; loo
       <canvas ref={cv} aria-label={`Strona ${page + 1}`} />
       {!size && <div className="an-wait muted small">Wczytuję stronę…</div>}
       {size && data?.boxes.map((b, i) => (done && !b.on ? null : <button key={i} type="button" tabIndex={-1} title={b.token} className={'an-box ' + (done ? 'out' : b.on ? 'on' : 'off')} style={css(b.box)} onClick={() => !draw && toggle(b.key)}>{done && <span>{b.token}</span>}</button>))}
-      {size && data?.masks.map((b, i) => <div key={'m' + i} className="an-box mask" style={css(b)}><button type="button" className="x" aria-label="Usuń zasłonę" onClick={() => run(anon.dropMask(doc.id, page, i))}><X size={14} /></button></div>)}
+      {size && data?.masks.map((b, i) => <div key={'m' + i} className={'an-box mask' + (!done && b[2] - b[0] >= size.w && b[3] - b[1] >= size.h ? ' whole' : '')} style={css(b)}><button type="button" className="x" aria-label="Usuń zasłonę" onClick={() => run(anon.dropMask(doc.id, page, i))}><X size={14} /></button></div>)}
       {size && r && <div className="an-box on" style={css(r)} />}
     </div>
   </div>

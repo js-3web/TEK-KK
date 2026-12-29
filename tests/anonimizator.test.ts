@@ -187,6 +187,52 @@ describe('całe pliki', () => {
   })
 })
 
+describe('czytnik skanów, który utknął', () => {
+  // cztery strony: na każdej 1 inna wysokość obrazu, po której atrapa czytnika poznaje stronę
+  const scan = async (n: number) => { const o = new PdfOut(); await o.start(); for (let i = 0; i < n; i++) { const w = 300, h = 400 + i, px = new Uint8Array(w * h * 4).fill(255); px.fill(0, 0, 4000); await o.page(w, h, px, w, h, []) } return ab(o.end()) }
+  const word = (t: string, y: number) => [[...t].map((c, i) => ({ t: c, b: [100 + i * 20, y, 118 + i * 20, y + 30] as [number, number, number, number] }))]
+  const page = (h: number) => Math.round((h * 72) / 300) - 400 // przy 300 dpi
+  const never = (signal?: AbortSignal) => new Promise<never>((_, bad) => signal?.addEventListener('abort', () => bad(new Error('Przerwano'))))
+  it('trudna strona jest zasłonięta w całości, a reszta pliku i następne pliki idą dalej', async () => {
+    let tries = 0
+    const b = await batch({ 'skan.pdf': await scan(4), 'b.txt': utf('Kierownik budowy: Jan Kowalski') }, { ocrJobs: 2, ocr: async (_, __, h) => { if (page(h) === 2) { tries++; throw new Error('Czytnik skanów nie odpowiada') } return [word('Kowalski', 200), word('Beton', 400)] } })
+    const [d, t] = b.state().docs
+    expect([d.error, t.error, tries]).toEqual(['', '', 2])
+    expect(d.warnings.join()).toMatch(/Nie przeczytano stron: 3\./)
+    expect([0, 1, 2, 3].map((i) => b.boxes('d1', i).masks.length)).toEqual([0, 0, 1, 0])
+    const r = await b.export({ noImages: false, txt: true })
+    // atrapa zawsze „widzi” to samo, więc kontrola po zaczernieniu słusznie odrzuca plik
+    expect(r.state.docs[0].out!.status).toBe('BŁĄD')
+    expect(r.state.docs[1].out!.name).toBe('b.txt')
+  })
+  it('kontrola po zaczernieniu, która utknęła, zasłania stronę zamiast zatrzymać zapis', async () => {
+    const seen = new Set<number>()
+    const b = await batch({ 'skan.pdf': await scan(2) }, { ocr: async (_, __, h) => { if (seen.has(h)) throw new Error('Czytnik skanów nie odpowiada'); seen.add(h); return [word('Kowalski', 200), word('Beton', 400)] } })
+    const r = await b.export({ noImages: false, txt: true }), o = r.state.docs[0].out!
+    expect(o.name).toBe('skan.pdf'); expect(o.issues.join()).toMatch(/nie udało się sprawdzić po zaczernieniu/)
+    expect(r.files.map((f) => text(f.data)).join()).not.toMatch(/Kowalski|Beton/)
+  })
+  it('„nie czekaj” zostawia przeczytane strony, „zakończ” zostawia gotowe pliki', async () => {
+    const pdf = await scan(3), ocr: Env['ocr'] = (_, __, h, signal) => (page(h) === 1 ? never(signal) : Promise.resolve([word('Beton', 200)]))
+    const b = new Batch({ ...env, ocr, ocrJobs: 3 }), p = b.add([{ rel: 'a.pdf', data: pdf }, { rel: 'b.txt', data: utf('Beton C30/37') }])
+    setTimeout(() => b.interrupt(false), 300)
+    let s = await p
+    expect(s.docs.map((d) => [d.rel, d.error, d.masks])).toEqual([['a.pdf', '', 1], ['b.txt', '', 0]])
+    const c = new Batch({ ...env, ocr, ocrJobs: 3 }), q = c.add([{ rel: 'b.txt', data: utf('Beton C30/37') }, { rel: 'a.pdf', data: pdf }, { rel: 'c.txt', data: utf('Stal') }])
+    setTimeout(() => c.interrupt(true), 300)
+    s = await q
+    expect(s.docs.map((d) => [d.rel, d.masks])).toEqual([['b.txt', 0], ['a.pdf', 1]])
+    expect(s.skipped.map((x) => x.rel)).toEqual(['c.txt'])
+  })
+  it('prawdziwy czytnik: po przekroczeniu czasu zgłasza błąd, a następna strona się czyta', async () => {
+    let ms = 1
+    const ocr = makeOcr({ langPath: 'node_modules/@tesseract.js-data/pol/4.0.0_best_int' }, 1, () => ms), px = new Uint8Array(1200 * 1200).fill(255)
+    await expect(ocr(px, 1200, 1200)).rejects.toThrow(/nie odpowiada/)
+    ms = 60000
+    await expect(ocr(px, 1200, 1200)).resolves.toEqual([])
+  })
+})
+
 it('wersje silników zgadzają się z zainstalowanymi', () => {
   const v = (p: string) => (JSON.parse(readFileSync(p, 'utf8')) as { version: string }).version
 

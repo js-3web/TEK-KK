@@ -6,8 +6,8 @@ import type { Batch, InFile, Result, State } from './batch'
 import type { Cat, Lists } from './detect'
 import { presetCats, type Preset } from './presets'
 
-interface Store { busy: string; done: number; total: number; state: State | null; result: Result | null; preset: Preset; keySaved: boolean; version: number }
-const EMPTY: Store = { busy: '', done: 0, total: 0, state: null, result: null, preset: 'analiza', keySaved: true, version: 0 }
+interface Store { busy: string; done: number; total: number; since: number; moved: number; state: State | null; result: Result | null; preset: Preset; keySaved: boolean; version: number }
+const EMPTY: Store = { busy: '', done: 0, total: 0, since: 0, moved: 0, state: null, result: null, preset: 'analiza', keySaved: true, version: 0 }
 let store = EMPTY
 const subs = new Set<() => void>()
 const put = (p: Partial<Store>) => { store = { ...store, ...p }; subs.forEach((f) => f()) }
@@ -27,7 +27,7 @@ function start() {
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
   worker.onmessage = (e: MessageEvent<{ id?: number; r?: unknown; e?: string; msg?: string; done?: number; total?: number }>) => {
     const { id, r, e: err, msg, done, total } = e.data
-    if (msg !== undefined) { put({ busy: msg, done, total }); return }
+    if (msg !== undefined) { put({ busy: msg, done, total, moved: Date.now() }); return }
     const w = wait.get(id!)
     wait.delete(id!)
     if (err !== undefined) w?.bad(new Error(err)); else w?.ok(r)
@@ -44,9 +44,11 @@ const call = <K extends keyof Api>(m: K, ...a: Parameters<Api[K]>) => send(m, ..
 /** Zmiana decyzji: nowy stan, a wcześniejszy zapis przestaje być aktualny. */
 const change = async (p: Promise<State>) => { const state = await p; put({ state, result: null, version: store.version + 1 }) }
 
+const begin = (busy: string) => { const t = Date.now(); put({ busy, done: 0, total: 0, since: t, moved: t }) }
+
 export const anon = {
   async add(files: File[]) {
-    put({ busy: store.state ? 'Wczytuję pliki' : 'Uruchamiam program (za pierwszym razem pobiera ok. 25 MB)', done: 0, total: 0 })
+    begin(store.state ? 'Wczytuję pliki' : 'Uruchamiam program (za pierwszym razem pobiera ok. 25 MB)')
     try {
       const inp: InFile[] = await Promise.all(files.filter((f) => !/^(~\$|\.|Thumbs\.db$)/.test(f.name)).map(async (f) => ({ rel: f.webkitRelativePath || f.name, data: await f.arrayBuffer() })))
       await start()
@@ -68,9 +70,11 @@ export const anon = {
   boxes: (id: string, page: number) => call('boxes', id, page),
   image: (id: string, page: number) => call('image', id, page),
   async export(opt: { noImages: boolean; txt: boolean }) {
-    put({ busy: 'Zapisuję i sprawdzam', done: 0, total: 0 })
+    begin('Zapisuję i sprawdzam')
     try { const r = await call('export', opt); put({ result: r, state: r.state, keySaved: false }) } finally { put({ busy: '' }) }
   },
+  /** all: zakończ całość. Bez tego: nie czekaj na bieżący plik i idź do następnego. */
+  interrupt: (all: boolean) => worker?.postMessage({ id: 0, m: 'interrupt', a: [all] }),
   zip: (stamp: string) => send<Uint8Array>('zip', stamp),
   keySaved: () => put({ keySaved: true }),
   back: () => put({ result: null }),

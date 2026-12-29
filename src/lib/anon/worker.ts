@@ -45,6 +45,7 @@ const api: Record<string, (...a: never[]) => unknown> = {
 let queue = Promise.resolve() // zadania wykonujemy po kolei, żeby zapis nie mieszał się ze zmianami
 self.addEventListener('message', (e: MessageEvent<Req>) => {
   const { id, m, a } = e.data
+  if (m === 'interrupt') { batch?.interrupt(a[0] as boolean); return } // przerwanie nie czeka w kolejce, bo kolejka stoi za zadaniem, które przerywamy
   queue = queue.then(async () => {
     try { post({ id, r: await (m in api ? api[m](...(a as never[])) : (batch as unknown as Record<string, (...x: unknown[]) => unknown>)[m](...a)) }) } catch (x) { post({ id, e: x instanceof Error ? x.message : String(x) }) }
   })

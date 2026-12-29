@@ -35,6 +35,7 @@ const why = (n: string) => HINT[extOf(n)] ?? 'nieobsługiwany format'
 const TOKEN = /\[(?:[A-Z_]+_\d+|UKRYTE)\]/g
 const blank = (s: string) => s.replace(TOKEN, (m) => ' '.repeat(m.length)) // znacznik [KWOTA_10] nie jest pozostałością liczby 10
 const COMPANYISH = /(?<![\p{L}])(biuro|firma|sekretariat|kancelaria|pracownia|studio|projekt\p{L}*|office|info|kontakt|zesp[óo]ł|dzia[łl]|sp\.|s\.a\.|group|team|support|serwis|urz[ąę]d|starostwo|gmina)(?![\p{L}])/iu
+const HALTED = 'Przerwano na Twoją prośbę'
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/(['"])[^'"]*[\\/][^'"]*\1/g, "'…'").slice(0, 200)
 /** Wiersz CSV dla Excela. Znak = lub @ na początku Excel wziąłby za formułę. */
 const csv = (rows: (string | number)[][]) => '\ufeff' + rows.map((r) => r.map((x) => { const s = String(x); return `"${(/^[=@\t]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"` }).join(';')).join('\r\n') + '\r\n'
@@ -43,17 +44,27 @@ export class Batch {
   private env: Env; private det: Detector
   reg: Registry; docs: Doc[] = []; skipped: { rel: string; why: string }[] = []
   constructor(env: Env) { this.env = env; this.det = new Detector(env.nlp, env.lists); this.reg = new Registry(this.det.lemma) }
+  // ---------- postęp i przerywanie ----------
+  private stopAll = false; private halt = new AbortController(); private turn = ''
+  /** „Nie czekaj na ten plik” albo „Zakończ”. Działa od razu, także w trakcie czytania strony. To, co już przeczytane, zostaje. */
+  interrupt(all: boolean) { if (all) this.stopAll = true; this.halt.abort() }
+  private say(msg: string, done: number, total: number) { this.env.progress?.(this.turn + msg, done, total) }
+  private next(rel: string, k: number, of: number) { this.halt = new AbortController(); this.turn = of > 1 ? `Plik ${k} z ${of}: ` : ''; this.say(rel, 0, 0) }
+  /** Oddaje na chwilę sterowanie, żeby dotarło kliknięcie „Zakończ”. */
+  private async breathe() { await new Promise((r) => setTimeout(r)); if (this.halt.signal.aborted) throw new Error(HALTED) }
   private doc = (id: string) => this.docs.find((d) => d.id === id)!
 
   // ---------- wczytanie i analiza ----------
   async add(files: InFile[]): Promise<State> {
     let k = 0
+    this.stopAll = false
     for (const f of files) {
-      this.env.progress?.(f.rel, k++, files.length)
+      if (this.stopAll) { this.skipped.push({ rel: f.rel, why: 'przerwano, zanim przyszła na niego kolej. Dodaj go jeszcze raz' }); continue }
+      this.next(f.rel, ++k, files.length)
       if (!KINDS[extOf(f.rel)]) { this.skipped.push({ rel: f.rel, why: why(f.rel) }); continue }
       await this.addFile(f.rel, f.data)
     }
-    this.env.progress?.('Szukam odmian nazwisk', files.length, files.length)
+    this.turn = ''; this.say('Szukam odmian nazwisk', 0, 0)
     this.inflections()
     this.reg.refresh(); this.recount()
     return this.state()
@@ -66,7 +77,7 @@ export class Batch {
       else if (d.kind === 'docx') { const r = readDocx(data); d.segments = r.segments; d.warnings = r.warnings }
       else if (d.kind === 'eml') { d.mail = await readMail(data); d.segments = mailSegments(d.mail); d.warnings = d.mail.warnings }
       else d.segments = [{ label: 'Treść', text: readText(data) }]
-    } catch (e) { d.error = errText(e); console.warn('Anonimizator: nie odczytano pliku', e) }
+    } catch (e) { d.error = errText(e); d.pages = []; d.masks = []; d.segments = []; console.warn('Anonimizator: nie odczytano pliku', e) }
     // nazwa pliku i folderów też bywa daną osobową („Kowalski_umowa.pdf”)
     d.segments.push({ label: 'Nazwa pliku i folderów', text: rel.replace(/\.[^.]+$/, '').replace(/[_\\/›]+/g, ' / ') })
     const all = d.segments.map((s) => fold(s.text).t), scan = d.segments.flatMap((s, i) => (s.ocr ? [all[i]] : []))
@@ -89,7 +100,7 @@ export class Batch {
       const raw: (PageText & { bad: number })[] = [], ocr: number[] = [], cad: number[] = [], blind: number[] = []
       let images = 0
       for (let i = 0; i < pdf.pages; i++) {
-        this.env.progress?.(`${d.rel}: strona ${i + 1} z ${pdf.pages}`, i, pdf.pages)
+        this.say(`${d.rel}: strona ${i + 1} z ${pdf.pages}`, i, pdf.pages); await this.breathe()
         const t = pdf.text(i), f = pdf.info(i)
         raw.push(t); d.infos.push(f); images += f.images.length
         if (needsOcr(t, f)) (this.env.ocr ? ocr : blind).push(i)
@@ -97,16 +108,25 @@ export class Batch {
       }
       d.pages = raw.map(({ bad: _b, ...p }) => { void _b; return p })
       let done = 0
+      const unread: number[] = [], rough: number[] = [], step = () => this.say(`${d.rel}: czytam skan, gotowe strony ${done} z ${ocr.length}`, done, ocr.length)
+      if (ocr.length) step()
       await this.pool(ocr, async (i) => {
-        const img = pdf.render(i, OCR_DPI, true)
-        d.pages[i] = await addOcr(raw[i], img, this.env.ocr!)
-        this.env.progress?.(`${d.rel}: czytam skan`, ++done, ocr.length)
+        // Za drugim razem w mniejszej rozdzielczości: szybciej i oszczędniej dla pamięci. Gdy i to zawiedzie, strona zostaje cała zasłonięta.
+        for (const px of unread.length < 3 ? [undefined, 4e6] : [undefined]) {
+          if (this.halt.signal.aborted) break
+          try { d.pages[i] = { ...await addOcr(raw[i], pdf.render(i, OCR_DPI, true, px), this.env.ocr!, this.halt.signal), px }; if (px) rough.push(i); break } catch (e) { console.warn(`Anonimizator: strona ${i + 1}, próba ${px ? 2 : 1}`, e) }
+        }
+        if (!d.pages[i].ocr) unread.push(i)
+        done++; step()
       })
-      d.masks = d.pages.map(() => [])
+      if (unread.length === pdf.pages) throw new Error(this.halt.signal.aborted ? HALTED : 'Nie udało się przeczytać żadnej strony tego skanu')
+      d.masks = d.pages.map((p, i) => (unread.includes(i) ? [[0, 0, p.w, p.h]] : []))
       d.segments = d.pages.map((p, i) => ({ label: `Strona ${i + 1}`, text: p.text, page: i, ocr: p.ocr }))
       const meta = pdf.meta(), pl = (a: number[]) => a.slice(0, 12).map((i) => i + 1).join(', ') + (a.length > 12 ? '…' : '')
       if (meta.length) d.segments.push({ label: 'Metadane (zostaną usunięte)', text: meta.join('\n') })
-      if (ocr.length) d.warnings.push(`Strony ${pl(ocr)} odczytano z obrazu (OCR). Program myli przy tym znaki, więc przejrzyj je szczególnie dokładnie. Podpisów odręcznych i pieczątek nie czyta: zasłoń je prostokątem na podglądzie strony.`)
+      if (unread.length) d.warnings.push(`Nie przeczytano stron: ${pl(unread.sort((a, b) => a - b))}. Program nie wie, co na nich jest, więc są w całości zasłonięte. Jeśli taka strona jest Ci potrzebna, obejrzyj ją w podglądzie, zdejmij zasłonę krzyżykiem i sam zasłoń na niej dane prostokątem.`)
+      if (rough.length) d.warnings.push(`Strony ${pl(rough.sort((a, b) => a - b))} są trudne do odczytania. Udało się dopiero w niższej jakości, więc sprawdź je słowo po słowie albo zasłoń.`)
+      if (ocr.length > unread.length) d.warnings.push(`Strony ${pl(ocr.filter((i) => !unread.includes(i)))} odczytano z obrazu (OCR). Program myli przy tym znaki, więc przejrzyj je szczególnie dokładnie. Podpisów odręcznych i pieczątek nie czyta: zasłoń je prostokątem na podglądzie strony.`)
       if (blind.length) d.warnings.push(`Strony ${pl(blind)} to obraz bez tekstu. Ich treść nie została sprawdzona.`)
       if (cad.length) d.warnings.push(`Strony ${pl(cad)} wyglądają na rysunek z tekstem zamienionym na linie. Tabliczkę rysunkową sprawdź i zasłoń ręcznie.`)
       if (images && ocr.length < pdf.pages) d.warnings.push(`PDF zawiera obrazy (${images}): mogą to być podpisy, pieczątki albo logo. Zasłoń je na podglądzie strony albo zaznacz „Usuń obrazy”.`)
@@ -117,7 +137,9 @@ export class Batch {
   /** Wykonuje zadania po kilka naraz (tyle, ilu jest czytników OCR). */
   private async pool<T>(items: T[], fn: (x: T) => Promise<void>) {
     const q = [...items]
-    await Promise.all(Array.from({ length: Math.min(q.length, this.env.ocrJobs ?? 1) }, async () => { for (let x = q.shift(); x !== undefined; x = q.shift()) await fn(x) }))
+    // przy błędzie czekamy, aż skończą pozostali: inaczej czytaliby z pliku, który jest już zamknięty
+    const r = await Promise.allSettled(Array.from({ length: Math.min(q.length, this.env.ocrJobs ?? 1) }, async () => { try { for (let x = q.shift(); x !== undefined; x = q.shift()) await fn(x) } catch (e) { q.length = 0; throw e } }))
+    for (const x of r) if (x.status === 'rejected') throw x.reason
   }
   /** Model nie zawsze zauważa samo nazwisko albo skrót firmy. Skoro jest „Jan Kowalski” i „Budex Sp. z o.o.”,
    *  to „Kowalskiemu” i „Budexu” też trzeba ukryć. */
@@ -232,9 +254,12 @@ export class Batch {
   async export(opt: { noImages: boolean; txt: boolean }): Promise<Result> {
     const files: Result['files'] = [], used = new Set<string>()
     let k = 0
+    this.stopAll = false
     for (const d of this.docs) {
-      this.env.progress?.(d.rel, k++, this.docs.length)
+      this.next(d.rel, ++k, this.docs.length)
       d.out = undefined
+      if (this.stopAll) { d.out = { status: 'BŁĄD', name: '', n: 0, issues: ['Zapis przerwany, zanim przyszła kolej na ten plik'], missed: [] }; continue }
+      await this.breathe().catch(() => {})
       if (d.error) { d.out = { status: 'BŁĄD', name: '', n: 0, issues: [d.error], missed: [] }; continue }
       try { files.push(...await this.exportDoc(d, opt, used)) } catch (e) { console.warn(e); d.out = { status: 'BŁĄD', name: '', n: 0, issues: ['Błąd zapisu: ' + errText(e)], missed: [] } }
     }
@@ -289,23 +314,34 @@ export class Batch {
     let n = 0, extra = 0
     try {
       await w.start()
+      const plan = d.pages.map((p, i) => pageRuns(p, this.reg, d.masks[i])), scans = this.env.ocr ? d.pages.flatMap((p, i) => (p.ocr ? [i] : [])) : []
+      let done = 0
+      const step = () => this.say(`${d.rel}: sprawdzam skan po zaczernieniu, gotowe strony ${done} z ${scans.length}`, done, scans.length)
+      if (scans.length) step()
+      await this.pool(scans, async (i) => { // skan: czytamy zamalowaną stronę jeszcze raz, OCR mógł za pierwszym razem coś przeoczyć
+        const p = d.pages[i], black = plan[i].black, whole = black.some((b) => b[0] <= 0 && b[1] <= 0 && b[2] >= p.w && b[3] >= p.h)
+        for (let round = 0; round < 3 && !whole; round++) {
+          const g = pdf.render(i, OCR_DPI, true, p.px)
+          paint(g.px, g.w, g.h, g.k, black, 0, 1)
+          let again: PageText
+          try { again = await addOcr({ w: p.w, h: p.h, text: '', boxes: [], ocr: true, bad: 0 }, g, this.env.ocr!, this.halt.signal) } catch (e) {
+            if (this.halt.signal.aborted) throw new Error(HALTED, { cause: e })
+            black.push([0, 0, p.w, p.h]); plan[i].runs = []; issues.push(`Strony ${i + 1} nie udało się sprawdzić po zaczernieniu, więc jest w całości zasłonięta.`)
+            break
+          }
+          const sp = this.reg.spans(again.text, true)
+          if (!sp.length) break
+          if (round === 2) { left.push(...sp); break }
+          extra++
+          for (const [a, b] of sp) black.push(...rects(again, a, b))
+        }
+        done++; step()
+      })
       for (let i = 0; i < d.pages.length; i++) {
-        this.env.progress?.(`${d.rel}: zapisuję stronę ${i + 1} z ${d.pages.length}`, i, d.pages.length)
-        const p = d.pages[i], r = pageRuns(p, this.reg, d.masks[i])
+        this.say(`${d.rel}: zapisuję stronę ${i + 1} z ${d.pages.length}`, i, d.pages.length); await this.breathe()
+        const p = d.pages[i], r = plan[i], black = r.black
         n += r.n + d.masks[i].length
         if (r.lost.length) { issues.push(`Strona ${i + 1}: nie wiadomo, gdzie leży ${r.lost.join(', ')}. Sprawdź ją wzrokowo.`) }
-        const black = r.black
-        if (p.ocr && this.env.ocr) { // skan: czytamy zamalowaną stronę jeszcze raz, OCR mógł za pierwszym razem coś przeoczyć
-          for (let round = 0; round < 3; round++) {
-            const g = pdf.render(i, OCR_DPI, true)
-            paint(g.px, g.w, g.h, g.k, black, 0, 1)
-            const again = await addOcr({ w: p.w, h: p.h, text: '', boxes: [], ocr: true, bad: 0 }, g, this.env.ocr), sp = this.reg.spans(again.text, true)
-            if (!sp.length) break
-            if (round === 2) { left.push(...sp); break }
-            extra++
-            for (const [a, b] of sp) black.push(...rects(again, a, b))
-          }
-        }
         const img = pdf.render(i, 200)
         const grey = noImages ? d.infos[i].images.filter((b) => !(p.ocr && (b[2] - b[0]) * (b[3] - b[1]) > 0.5 * p.w * p.h)) : []
         paint(img.px, img.w, img.h, img.k, grey, 217); paint(img.px, img.w, img.h, img.k, black, 0)
