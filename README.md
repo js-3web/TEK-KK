@@ -40,7 +40,7 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 
 ## Anonimizator
 
-Kolejność pracy: wybierz pliki, przejrzyj znalezione dane, zasłoń prostokątem podpisy i pieczątki, „Zapisz i sprawdź”, pobierz klucz, a potem „Przekaż Claude” albo „Dodaj do Dokumentów”.
+Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, które tego nie wymagają, wskaż folder na kopie, „Rozpocznij”, przejrzyj znalezione dane, zasłoń prostokątem podpisy i pieczątki, „Zapisz i sprawdź”, pobierz klucz, a potem „Przekaż Claude” albo „Dodaj do Dokumentów”.
 
 **Dlaczego oryginał nie wychodzi z komputera?** Zwykle strona wysyła plik na serwer i tam coś się z nim dzieje. Tu jest odwrotnie: to program przyjeżdża do pliku. Przeglądarka pobiera raz około 25 MB (model języka, czytnik PDF, czytnik skanów) i dalej liczy sama. Kod jest w `src/lib/anon/`:
 
@@ -51,6 +51,7 @@ Kolejność pracy: wybierz pliki, przejrzyj znalezione dane, zasłoń prostokąt
 | `registry.ts` | pilnuje, żeby „Kowalski” i „Kowalskiemu” dostali ten sam znacznik, np. `[OSOBA_1]` |
 | `pdf-read.ts`, `ocr.ts`, `word.ts`, `mail.ts` | odczyt plików, także skanów. Czytnik skanów ma limit czasu na stronę: strona, której nie odczyta, jest w całości zasłaniana, a reszta idzie dalej |
 | `pdf-write.ts` | nowy PDF: strona jest obrazem z czarnymi polami, więc pod czernią nie ma już tekstu |
+| `kinds.ts`, `folder.ts` | obsługiwane formaty, wczytanie całego folderu, zapis kopii we wskazanym folderze |
 | `batch.ts` | cała paczka oraz kontrola: czyta gotowy plik jeszcze raz i nie odda go, jeśli coś zostało |
 
 **Klucz** to tabela „znacznik, prawdziwa wartość”. Aplikacja go nie wysyła i nie dokłada do paczki. Bez niego nie odczytasz później, kim jest `[OSOBA_1]`. Przechowuj go z oryginałami.
@@ -61,6 +62,7 @@ O czym pamiętać:
 - Podpisów, pieczątek, logo i zdjęć program nie czyta. Zasłoń je prostokątem albo zaznacz „Usuń obrazy”.
 - To pseudonimizacja (art. 4 pkt 5 RODO), a nie anonimizacja. Dla Ciebie, bo masz klucz i oryginały, pliki nadal zawierają dane osobowe (motyw 26 RODO) i obowiązki z RODO nie znikają. Jak patrzeć na odbiorcę bez klucza, wyjaśnia wyrok TSUE C-413/23 P z 4 września 2025 r.
 - Nie obsługuje .doc, .xlsx, .msg i samych zdjęć. Taki plik wydrukuj do PDF albo zapisz jako .docx lub .eml.
+- Kopie trafiają do folderu, który wskażesz, w nowym podfolderze `anonimizacja_<data>`, więc oryginałów nic nie nadpisze. Potrafią to Chrome i Edge na komputerze. W innych przeglądarkach pobierasz paczkę ZIP. Strona zna tylko nazwę folderu, pełnej ścieżki przeglądarka jej nie podaje.
 - „Nowa paczka” i zamknięcie karty kasują wszystko z pamięci przeglądarki. Słowniki zostają na urządzeniu.
 
 **Licencje.** Model języka jest na licencji GNU GPL 3.0, dlatego obok niego leży jej treść i opis zmian (`public/anonimizator/model/`). Dopóki kod jest jawny, to nie przeszkadza. Gdybyś chciał sprzedawać aplikację z zamkniętym kodem, najpierw zapytaj prawnika albo wymień model. PDFium i Tesseract mają licencje, które na to pozwalają.

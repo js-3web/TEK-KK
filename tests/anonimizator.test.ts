@@ -5,10 +5,11 @@ import { readFileSync } from 'node:fs'
 import PizZip from 'pizzip'
 import pdfMake from 'pdfmake/build/pdfmake'
 import vfs from 'pdfmake/build/vfs_fonts'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { Batch, type Env } from '../src/lib/anon/batch'
 import { EVIDENCE_OFF, presetCats } from '../src/lib/anon/presets'
 import { Detector, dowodOk, nipOk, peselOk, regonOk, scanMissed } from '../src/lib/anon/detect'
+import { fromDrop, saveTo, type Dir } from '../src/lib/anon/folder'
 import { Nlp } from '../src/lib/anon/nlp'
 import { makeOcr } from '../src/lib/anon/ocr'
 import { Pdf } from '../src/lib/anon/pdf-read'
@@ -16,6 +17,8 @@ import { PdfOut } from '../src/lib/anon/pdf-write'
 import { fold } from '../src/lib/anon/registry'
 import { OCR, PDFIUM } from '../src/lib/anon/versions'
 import { docxText } from '../src/lib/anon/word'
+
+vi.mock('../src/lib/files', () => ({ saveBlob: () => {} })) // ta część potrzebuje prawdziwej przeglądarki
 
 const ab = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.length) as ArrayBuffer
 const file = (p: string) => ab(readFileSync(p))
@@ -230,6 +233,53 @@ describe('czytnik skanów, który utknął', () => {
     await expect(ocr(px, 1200, 1200)).rejects.toThrow(/nie odpowiada/)
     ms = 60000
     await expect(ocr(px, 1200, 1200)).resolves.toEqual([])
+  })
+})
+
+describe('lista przed startem i zapis w folderze', () => {
+  it('odznaczone pliki nie mają kopii, ale są w spisie i w raporcie', async () => {
+    const b = await batch({ 'Umowa Kowalski.txt': utf('Umowa: Jan Kowalski') })
+    await b.add([], [{ rel: 'Karta Kowalski.pdf', why: 'odznaczony', own: true }, { rel: 'rzut.dwg', why: 'rysunek' }])
+    let r = await b.export({ noImages: false, txt: true })
+    expect(r.files.map((f) => f.name)).toEqual(['Umowa [OSOBA_1].txt'])
+    expect(r.state.skipped.map((x) => [x.rel, !!x.own])).toEqual([['Karta Kowalski.pdf', true], ['rzut.dwg', false]])
+    expect(r.report).toMatch(/ODZNACZONY/); expect(r.report).not.toMatch(/Kowalski/)
+    await b.add([{ rel: 'rzut.dwg', data: utf('x') }], []) // dodany drugi raz: nie dubluje się w spisie
+    r = await b.export({ noImages: false, txt: true })
+    expect(r.state.skipped).toHaveLength(2)
+  })
+  // folder na niby: to samo, co daje przeglądarka, tylko w pamięci
+  const err = (n: string) => new DOMException(n, n)
+  class FakeDir {
+    kids = new Map<string, FakeDir | { data?: Uint8Array }>()
+    constructor(public name: string, public locked = '') {}
+    isSameEntry = async (o: unknown) => o === this
+    async getDirectoryHandle(n: string, o?: { create?: boolean }) { const x = this.kids.get(n); if (x instanceof FakeDir) return x; if (x) throw err('TypeMismatchError'); if (!o?.create) throw err('NotFoundError'); const d = new FakeDir(n, this.locked); this.kids.set(n, d); return d }
+    async getFileHandle(n: string) { if (/[<>:"|?*\\/]|[. ]$/.test(n)) throw new TypeError('zła nazwa'); const f: { data?: Uint8Array } = {}; return { createWritable: async () => { if (n === this.locked) throw err('NoModificationAllowedError'); return { write: async (d: Uint8Array) => { f.data = d }, close: async () => { this.kids.set(n, f) } } } } }
+    async removeEntry(n: string) { if (!this.kids.delete(n)) throw err('NotFoundError') }
+    list = (p = ''): string[] => [...this.kids].flatMap(([n, x]) => (x instanceof FakeDir ? x.list(p + n + '/') : [p + n])).sort()
+  }
+  const dir = (locked = '') => new FakeDir('Kopie', locked), as = (d: FakeDir) => d as unknown as Dir, f = (...n: string[]) => n.map((name) => ({ name, data: new Uint8Array(1) }))
+  it('każda paczka ma własny podfolder, a ponowny zapis zastępuje poprzednie kopie', async () => {
+    const d = dir()
+    d.kids.set('anonimizacja_2026-12-29', new FakeDir('x')) // z poprzedniej paczki
+    const one = await saveTo(as(d), '2026-12-29', f('PDF/Umowa.pdf', 'raport.csv', 'Dz. 1./a: b.txt'))
+    expect(one.name).toBe('anonimizacja_2026-12-29_2')
+    expect(d.list()).toEqual(['anonimizacja_2026-12-29_2/Dz. 1/a_ b.txt', 'anonimizacja_2026-12-29_2/PDF/Umowa.pdf', 'anonimizacja_2026-12-29_2/raport.csv'])
+    ;(d.kids.get(one.name) as FakeDir).kids.set('moja notatka.txt', {}) // cudzych plików nie ruszamy
+    const two = await saveTo(as(d), '2026-12-29', f('PDF/Umowa [FIRMA_1].pdf', 'raport.csv'), one)
+    expect(two.name).toBe(one.name)
+    expect(d.list().map((x) => x.split('/').slice(1).join('/'))).toEqual(['PDF/Umowa [FIRMA_1].pdf', 'moja notatka.txt', 'raport.csv'])
+  })
+  it('mówi po polsku, ile zapisano i na czym stanęło', async () => {
+    await expect(saveTo(as(dir('b.pdf')), '2026-12-29', f('a.pdf', 'b.pdf'))).rejects.toThrow('Zapisano 1 z 2 plików. Przy pliku „b.pdf” zapis się nie udał: plik jest otwarty w innym programie')
+  })
+  it('upuszczony folder czyta w całości, także gdy przeglądarka oddaje go porcjami', async () => {
+    const file = (fullPath: string, bad = false) => ({ isFile: true, fullPath, file: (ok: (x: unknown) => void, no: (e: unknown) => void) => (bad ? no(err('NotReadableError')) : ok(new File(['x'], fullPath.split('/').at(-1)!))) })
+    const folder = (fullPath: string, parts: unknown[][]) => ({ isFile: false, fullPath, createReader: () => { const q = [...parts, []]; return { readEntries: (ok: (x: unknown) => void) => ok(q.shift()) } } })
+    const root = folder('/Mat', [[file('/Mat/a.pdf'), folder('/Mat/PDF', [[file('/Mat/PDF/b.pdf')]])], [file('/Mat/c.pdf', true)]])
+    const got = await fromDrop({ items: [{ kind: 'file', webkitGetAsEntry: () => root }], files: [] } as unknown as DataTransfer)
+    expect(got.map((x) => [x.rel, !!x.file])).toEqual([['Mat/a.pdf', true], ['Mat/PDF/b.pdf', true], ['Mat/c.pdf', false]])
   })
 })
 
