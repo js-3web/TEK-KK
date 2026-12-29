@@ -6,7 +6,7 @@
 // i napisy, które potrafi narysować przeglądarka.
 // =====================================================================
 export interface DxfLayer { name: string; visible: boolean; color: number }
-export interface DxfText { x: number; y: number; h: number; rot: number; sx: number; text: string[]; ha: 0 | 1 | 2; va: 0 | 1 | 2 | 3; color: number; layer: number }
+export interface DxfText { x: number; y: number; h: number; rot: number; sx: number; text: string[]; ha: 0 | 1 | 2; va: 0 | 1 | 2 | 3; color: number; layer: number; ent?: number; top?: number }
 export interface DxfModel {
   layers: DxfLayer[]
   /** współrzędne wszystkich elementów jedna po drugiej: x,y,x,y... */
@@ -23,9 +23,13 @@ export interface DxfModel {
   extents: [number, number, number, number]
   units: number
   skipped: Record<string, number>
+  /** tylko z opcją `ids`: numer obiektu w pliku dla każdego elementu i numer obiektu nadrzędnego (wstawionego bloku, wymiaru) */
+  ent?: Uint32Array; top?: Uint32Array
 }
+/** block: arkusz zamiast modelu, np. „*PAPER_SPACE0”. ids: dołącz numery obiektów, a obrazy i okna arkusza pokaż jako ramki. text: treść napisu o danym numerze. */
+export interface DxfOptions { block?: string; ids?: boolean; text?: (ent: number) => string | undefined }
 type Mat = [number, number, number, number, number, number]
-interface Ent { type: string; c: number[]; v: string[]; sub?: Ent[] }
+interface Ent { type: string; id: number; c: number[]; v: string[]; sub?: Ent[] }
 
 const ACI_FIXED: Record<number, number> = { 1: 0xff0000, 2: 0xffff00, 3: 0x00ff00, 4: 0x00ffff, 5: 0x0000ff, 6: 0xff00ff, 7: 0x000000, 8: 0x808080, 9: 0xc0c0c0, 250: 0x333333, 251: 0x5b5b5b, 252: 0x848484, 253: 0xadadad, 254: 0xd6d6d6, 255: 0x000000 }
 /** Kolor z palety CAD zamieniony na RGB i przyciemniony tak, by był czytelny na białym tle. */
@@ -46,8 +50,8 @@ export function readable(rgb: number): number {
   return (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k)
 }
 
-/** Zamienia bajty na tekst. Starsze DXF (przed 2007) mają polskie litery w kodowaniu Windows. */
-export function decodeDxf(buf: ArrayBuffer): string {
+/** Zamienia bajty na tekst. Starsze DXF (przed 2007) mają polskie litery w kodowaniu Windows. `enc` mówi, jak zapisać plik z powrotem. */
+export function openDxf(buf: ArrayBuffer): { src: string; enc: string } {
   const bytes = new Uint8Array(buf)
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 60000))
   if (head.startsWith('AutoCAD Binary DXF')) throw new Error('To jest binarny DXF. Zapisz rysunek jako DXF tekstowy (ASCII)')
@@ -55,10 +59,11 @@ export function decodeDxf(buf: ArrayBuffer): string {
   const ver = head.match(/\$ACADVER\s+1\s+AC(\d+)/)?.[1]
   const page = head.match(/\$DWGCODEPAGE\s+3\s+ANSI_(\d+)/i)?.[1]
   if (ver && Number(ver) < 1021 && page) {
-    try { return new TextDecoder(`windows-${page}`).decode(bytes) } catch { /* nieznana strona kodowa */ }
+    try { return { src: new TextDecoder(`windows-${page}`).decode(bytes), enc: `windows-${page}` } } catch { /* nieznana strona kodowa */ }
   }
-  return new TextDecoder('utf-8').decode(bytes)
+  return { src: new TextDecoder('utf-8').decode(bytes), enc: 'utf-8' }
 }
+export const decodeDxf = (buf: ArrayBuffer) => openDxf(buf).src
 
 const cleanText = (s: string) => s.replace(/%%c/gi, 'Ø').replace(/%%d/gi, '°').replace(/%%p/gi, '±').replace(/%%[uo]/gi, '').replace(/%%%/g, '%').replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
 export function cleanMtext(s: string): string[] {
@@ -70,11 +75,11 @@ export function cleanMtext(s: string): string[] {
   return cleanText(out).split('\n').map((x) => x.trimEnd())
 }
 
-export function parseDxf(src: string): DxfModel {
+export function parseDxf(src: string, opt: DxfOptions = {}): DxfModel {
   // ---------- 1. pary kod/wartość ----------
   let pos = 0
   const len = src.length
-  let code = 0, val = ''
+  let code = 0, val = '', no = -1 // no: który to z kolei obiekt w pliku
   const line = () => {
     let e = src.indexOf('\n', pos)
     if (e < 0) e = len
@@ -82,7 +87,7 @@ export function parseDxf(src: string): DxfModel {
     pos = e + 1
     return s
   }
-  const next = () => { if (pos >= len) return false; code = parseInt(line(), 10); val = line(); return !Number.isNaN(code) }
+  const next = () => { if (pos >= len) return false; code = parseInt(line(), 10); val = line(); if (code === 0) no++; return !Number.isNaN(code) }
 
   const layers: DxfLayer[] = []
   const layerIdx = new Map<string, number>()
@@ -101,7 +106,7 @@ export function parseDxf(src: string): DxfModel {
   const readEntities = (endTypes: string[], into: Ent[]) => {
     // wywoływane, gdy bieżąca para to początek obiektu (kod 0)
     while (!endTypes.includes(val)) {
-      const e: Ent = { type: val, c: [], v: [] }
+      const e: Ent = { type: val, id: no, c: [], v: [] }
       let more: boolean
       while ((more = next()) && code !== 0) { e.c.push(code); e.v.push(val) }
       if (e.type === 'VERTEX' || e.type === 'ATTRIB') { const parent = into[into.length - 1]; if (parent?.sub) parent.sub.push(e) } else if (e.type !== 'SEQEND') {
@@ -160,6 +165,9 @@ export function parseDxf(src: string): DxfModel {
   const start: number[] = [], count: number[] = [], kind: number[] = [], colorA: number[] = [], layerA: number[] = [], dashA: number[] = [], bbox: number[] = []
   const texts: DxfText[] = []
   const skipped: Record<string, number> = {}
+  const ents: number[] = [], tops: number[] = []
+  let ent = 0, top = 0
+  const paper = !!opt.block && opt.block !== '*MODEL_SPACE'
   const dashes: number[][] = [[]]
   const dashIdx = new Map<string, number>()
   const emit = (pts: number[], m: Mat, k: number, color: number, layer: number, dash: number) => {
@@ -174,6 +182,7 @@ export function parseDxf(src: string): DxfModel {
     }
     if (!Number.isFinite(x0 + x1 + y0 + y1)) { gl = s; return }
     start.push(s); count.push(pts.length / 2); kind.push(k); colorA.push(color); layerA.push(layer); dashA.push(dash); bbox.push(x0, y0, x1, y1)
+    if (opt.ids) { ents.push(ent); tops.push(top) }
   }
   const mul = (a: Mat, b: Mat): Mat => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
   const arc = (cx: number, cy: number, r: number, a0: number, a1: number, out: number[] = []) => {
@@ -228,7 +237,9 @@ export function parseDxf(src: string): DxfModel {
     const { c, v } = e
     const g = (k: number, d = 0) => { const i = c.indexOf(k); return i < 0 ? d : parseFloat(v[i]) }
     const s = (k: number, d = '') => { const i = c.indexOf(k); return i < 0 ? d : v[i] }
-    if (g(67) === 1 || g(60) === 1) return
+    if ((g(67) === 1 && !paper) || g(60) === 1) return
+    ent = e.id
+    const read = (f: () => string[]) => (opt.text ? (opt.text(e.id) ?? '').split('\n') : f())
     let layer = getLayer(s(8, '0'))
     if (depth && layers[layer].name === '0') layer = pLayer
     const col = g(62, 256), tc = g(420, -1)
@@ -251,7 +262,7 @@ export function parseDxf(src: string): DxfModel {
       const cx = Math.cos(rot), sx = Math.sin(rot)
       const ux = m[0] * cx + m[2] * sx, uy = m[1] * cx + m[3] * sx, vx = -m[0] * sx + m[2] * cx, vy = -m[1] * sx + m[3] * cx
       const hs = Math.hypot(vx, vy)
-      texts.push({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], h: h * hs, rot: Math.atan2(uy, ux), sx: hs ? (wf * Math.hypot(ux, uy)) / hs : wf, text: lines, ha, va, color, layer })
+      texts.push({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], h: h * hs, rot: Math.atan2(uy, ux), sx: hs ? (wf * Math.hypot(ux, uy)) / hs : wf, text: lines, ha, va, color, layer, ...(opt.ids && { ent: e.id, top }) })
     }
     const pairs = (kx: number, ky: number) => { const p: number[] = []; for (let i = 0; i < c.length; i++) if (c[i] === kx) { p.push(parseFloat(v[i])); if (c[i + 1] === ky) p.push(parseFloat(v[i + 1])); else p.push(0) } return p }
 
@@ -290,14 +301,14 @@ export function parseDxf(src: string): DxfModel {
           else if (c[i] === 41 && !th) th = parseFloat(v[i])
           else if (c[i] === 12 && c[i + 1] === 22 && Number.isNaN(tx)) { tx = parseFloat(v[i]); ty = parseFloat(v[i + 1]) }
         }
-        if (txt && !Number.isNaN(tx)) addText(cleanMtext(txt), tx, ty, th || 2.5, 0, 1, 0, 3)
+        if (txt && !Number.isNaN(tx)) addText(read(() => cleanMtext(txt)), tx, ty, th || 2.5, 0, 1, 0, 3)
         break
       }
       case 'TEXT': case 'ATTRIB': {
         if (e.type === 'ATTRIB' && g(70) & 1) break
         const ha = g(72), va = g(e.type === 'ATTRIB' ? 74 : 73), alt = (ha || va) && c.includes(11)
         const h2 = (ha === 1 || ha === 4 ? 1 : ha === 2 ? 2 : 0) as 0 | 1 | 2
-        addText([cleanText(s(1))], alt && ha !== 3 && ha !== 5 ? g(11) : g(10), alt && ha !== 3 && ha !== 5 ? g(21) : g(20), g(40), (g(50) * Math.PI) / 180, g(41, 1) || 1, h2, (ha === 4 ? 2 : va) as 0 | 1 | 2 | 3)
+        addText(read(() => [cleanText(s(1))]), alt && ha !== 3 && ha !== 5 ? g(11) : g(10), alt && ha !== 3 && ha !== 5 ? g(21) : g(20), g(40), (g(50) * Math.PI) / 180, g(41, 1) || 1, h2, (ha === 4 ? 2 : va) as 0 | 1 | 2 | 3)
         break
       }
       case 'MTEXT': {
@@ -305,7 +316,7 @@ export function parseDxf(src: string): DxfModel {
         for (let i = 0; i < c.length; i++) if (c[i] === 3 || c[i] === 1) raw += v[i]
         const at = g(71, 1) - 1
         const rot = c.includes(11) ? Math.atan2(g(21), g(11)) : (g(50) * Math.PI) / 180
-        addText(cleanMtext(raw), g(10), g(20), g(40), rot, 1, (at % 3) as 0 | 1 | 2, (3 - Math.floor(at / 3)) as 1 | 2 | 3)
+        addText(read(() => cleanMtext(raw)), g(10), g(20), g(40), rot, 1, (at % 3) as 0 | 1 | 2, (3 - Math.floor(at / 3)) as 1 | 2 | 3)
         break
       }
       case 'HATCH': hatch(e, out); break
@@ -325,7 +336,14 @@ export function parseDxf(src: string): DxfModel {
         for (const a of e.sub ?? []) if (a.type === 'ATTRIB') draw(a, m0, layer, color, depth)
         break
       }
-      case 'ATTDEF': case 'POINT': case 'VIEWPORT': case 'WIPEOUT': break
+      case 'IMAGE': case 'VIEWPORT': {
+        if (!opt.ids || (e.type === 'VIEWPORT' && g(69) === 1)) { if (e.type === 'IMAGE') skipped.IMAGE = (skipped.IMAGE ?? 0) + 1; break }
+        const w = g(e.type === 'IMAGE' ? 13 : 40), h = g(e.type === 'IMAGE' ? 23 : 41), x = g(10), y = g(20)
+        if (e.type === 'VIEWPORT') out([x - w / 2, y - h / 2, x + w / 2, y - h / 2, x + w / 2, y + h / 2, x - w / 2, y + h / 2, x - w / 2, y - h / 2])
+        else { const p = (a: number, b: number) => [x + g(11) * a + g(12) * b, y + g(21) * a + g(22) * b]; out([...p(0, 0), ...p(w, 0), ...p(w, h), ...p(0, h), ...p(0, 0), ...p(w, h)]) }
+        break
+      }
+      case 'ATTDEF': case 'POINT': case 'WIPEOUT': break
       default: skipped[e.type] = (skipped[e.type] ?? 0) + 1
     }
   }
@@ -378,12 +396,14 @@ export function parseDxf(src: string): DxfModel {
     out(all, solid ? 1 : 2)
   }
   const ID: Mat = [1, 0, 0, 1, 0, 0]
-  for (const e of model) draw(e, ID, 0, 0, 0)
+  const on67 = (e: Ent) => { const i = e.c.indexOf(67); return i >= 0 && parseInt(e.v[i], 10) === 1 }
+  const list = paper ? [...(opt.block === '*PAPER_SPACE' ? model.filter(on67) : []), ...(blocks.get(opt.block!)?.ents ?? [])] : model
+  for (const e of list) { top = e.id; draw(e, ID, 0, 0, 0) }
 
   const n = start.length
   const bb = Float64Array.from(bbox)
   return {
-    layers, geom: geom.slice(0, gl), start: Uint32Array.from(start), count: Uint32Array.from(count), kind: Uint8Array.from(kind), color: Uint32Array.from(colorA), layer: Uint16Array.from(layerA), dash: Uint16Array.from(dashA), bbox: bb, texts, dashes, extents: extentsOf(bb, n, texts), units, skipped,
+    layers, geom: geom.slice(0, gl), start: Uint32Array.from(start), count: Uint32Array.from(count), kind: Uint8Array.from(kind), color: Uint32Array.from(colorA), layer: Uint16Array.from(layerA), dash: Uint16Array.from(dashA), bbox: bb, texts, dashes, extents: extentsOf(bb, n, texts), units, skipped, ...(opt.ids && { ent: Uint32Array.from(ents), top: Uint32Array.from(tops) }),
   }
 }
 

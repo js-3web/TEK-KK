@@ -4,7 +4,8 @@
 import PizZip from 'pizzip'
 import type { Registry } from './registry'
 
-export interface Segment { label: string; text: string; page?: number; ocr?: boolean }
+/** weak: nazwy techniczne, w których szukamy tylko regułami (model językowy widziałby tam same firmy). */
+export interface Segment { label: string; text: string; page?: number; ocr?: boolean; weak?: boolean }
 export interface Read { segments: Segment[]; warnings: string[] }
 
 const LABELS: [RegExp, string][] = [

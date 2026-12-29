@@ -62,7 +62,8 @@ export function Viewport({ src, old, tool, onTap, onDraw, overlay, api, focus, c
   onTap?: (x: number, y: number) => void
   onDraw?: (pts: number[], done: boolean) => void
   overlay: (toScreen: (x: number, y: number) => [number, number]) => ReactNode
-  api?: Ref<ViewportApi>; focus?: { x: number; y: number; key: string } | null; children?: ReactNode
+  api?: Ref<ViewportApi>; /** s: skala, w której pokazać miejsce. Bez niej przybliżamy tylko trochę. */
+  focus?: { x: number; y: number; key: string; s?: number } | null; children?: ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -104,7 +105,7 @@ export function Viewport({ src, old, tool, onTap, onDraw, overlay, api, focus, c
   useEffect(() => {
     if (!focus || !ready) return
     const [wx, wy] = src.toWorld(focus.x, focus.y)
-    setView((v) => { const f = Math.min(size.w / src.w, size.h / src.h), s = Math.max(v?.s ?? f, f * 2.2); return { s, x: size.w / 2 - wx * s, y: size.h / 2 - wy * s } })
+    setView((v) => { const f = Math.min(size.w / src.w, size.h / src.h), s = focus.s ? Math.min(max, Math.max(f, focus.s)) : Math.max(v?.s ?? f, f * 2.2); return { s, x: size.w / 2 - wx * s, y: size.h / 2 - wy * s } })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.key, ready, src.space])
 

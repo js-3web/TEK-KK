@@ -84,6 +84,12 @@ export class Registry {
   }
   /** Polska odmiana: „Osielsko” i „Osielsku”, „Nowak” i „Nowakiem” dostają ten sam znacznik. */
   private similarGroup(words: string[], cat: Cat): string | null {
+    // „J. Kowalski” to „Jan Kowalski”, o ile w paczce jest tylko jeden Kowalski na J
+    if (cat === 'OSOBA' && words.length > 1) {
+      const ini = (a: string[], b: string[]) => a[0].endsWith('.') && !b[0].endsWith('.') && a[0][0] === b[0][0] && similar(a.slice(-1), b.slice(-1))
+      const g = new Set([...this.entries.values()].filter((e) => e.cat === cat && e.words.length > 1 && (ini(words, e.words) || ini(e.words, words))).map((e) => e.group))
+      if (g.size === 1) return [...g][0]
+    }
     for (const e of this.entries.values()) {
       if (e.cat !== cat) continue
       if (similar(words, e.words)) return e.group
@@ -107,7 +113,7 @@ export class Registry {
     const key = norm(value)
     let e = this.entries.get(key)
     if (!e) {
-      const words = key.split(' ')
+      const words = (f.cat === 'OSOBA' ? key.replace(/(?<=(?<!\p{L})\p{L}\.)(?=\p{L}{2})/gu, ' ') : key).split(' ')
       let group = this.groupKey(value, f.cat, f.hint)
       if (f.cat === 'OSOBA') group = this.linkSurname(group)
       if (!this.tokens.has(group) && NAMES.has(f.cat)) group = this.similarGroup(words, f.cat) ?? group

@@ -1,7 +1,10 @@
 // Paczka dokumentów: wczytanie, analiza, podgląd, zapis z obowiązkową kontrolą wyniku.
 // Zasada: jeśli w gotowym pliku zostało cokolwiek, co miało być ukryte, plik NIE jest oddawany.
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
+import { parseDxf, type DxfModel } from '../dxf'
 import { CATEGORIES, Detector, INSTITUTION, LEGAL, scanMissed, upFirst, type Cat, type Finding, type Lists, type Source } from './detect'
+import { DxfFile, onText, type Cut, type Role } from './dxf-file'
+import { cutUnder } from './dxf-view'
 import { extOf, KINDS, why, type Kind } from './kinds'
 import { STOP_CAP } from './lists'
 import { mailSegments, readMail, readText, type Mail } from './mail'
@@ -17,12 +20,15 @@ export interface InFile { rel: string; data: ArrayBuffer }
 export interface Left { rel: string; why: string; own?: boolean }
 export type Status = 'OK' | 'SPRAWDŹ' | 'BŁĄD'
 export interface Out { status: Status; name: string; n: number; issues: string[]; missed: { cat: Cat; value: string }[] }
-interface Doc { id: string; rel: string; kind: Kind; parent?: string; data: ArrayBuffer; segments: Segment[]; warnings: string[]; error: string; pages: PageText[]; infos: PageInfo[]; masks: Box[][]; mail?: Mail; out?: Out }
+interface Doc { id: string; rel: string; kind: Kind; parent?: string; data: ArrayBuffer; segments: Segment[]; warnings: string[]; error: string; pages: PageText[]; infos: PageInfo[]; masks: Box[][]; mail?: Mail; dxf?: DxfFile; cuts: Cut[][]; out?: Out }
 
 export interface EntryView { key: string; value: string; cat: Cat; token: string; on: boolean; conf: number; src: Source; user: boolean | null; count: number; docs: number }
-export interface DocView { id: string; rel: string; kind: Kind; parent?: string; warnings: string[]; error: string; segments: { label: string; page?: number; ocr?: boolean }[]; pages: number; masks: number; found: number; out?: Out }
+export interface DocView { id: string; rel: string; kind: Kind; parent?: string; warnings: string[]; error: string; segments: { label: string; page?: number; ocr?: boolean }[]; pages: number; spaces?: string[]; masks: number; found: number; out?: Out }
 export interface State { entries: EntryView[]; docs: DocView[]; skipped: Left[]; mode: Mode; catOn: Record<Cat, boolean> }
 export interface Chunk { t: string; key?: string; on?: boolean }
+/** Znaleziony fragment na rysunku: numer napisu, wiersz i znaki od-do. */
+export interface DxfMark { ent: number; line: number; from: number; to: number; key: string; on: boolean; token: string }
+export interface DxfLook { marks: DxfMark[]; masks: Box[]; texts: [number, string[]][]; cut: number[] }
 export interface PageBox { box: Box; key: string; on: boolean; token: string }
 export interface Result { files: { name: string; data: Uint8Array }[]; key: string; report: string; state: State }
 
@@ -66,18 +72,21 @@ export class Batch {
     return this.state()
   }
   private async addFile(rel: string, data: ArrayBuffer, parent?: string) {
-    const d: Doc = { id: 'd' + (this.docs.length + 1), rel, kind: KINDS[extOf(rel)], parent, data, segments: [], warnings: [], error: '', pages: [], infos: [], masks: [] }
+    const d: Doc = { id: 'd' + (this.docs.length + 1), rel, kind: KINDS[extOf(rel)], parent, data, segments: [], warnings: [], error: '', pages: [], infos: [], masks: [], cuts: [] }
     this.docs.push(d)
     try {
       if (d.kind === 'pdf') await this.readPdf(d)
       else if (d.kind === 'docx') { const r = readDocx(data); d.segments = r.segments; d.warnings = r.warnings }
+      else if (d.kind === 'dxf') this.readDxf(d)
       else if (d.kind === 'eml') { d.mail = await readMail(data); d.segments = mailSegments(d.mail); d.warnings = d.mail.warnings }
       else d.segments = [{ label: 'Treść', text: readText(data) }]
     } catch (e) { d.error = errText(e); d.pages = []; d.masks = []; d.segments = []; console.warn('Anonimizator: nie odczytano pliku', e) }
     // nazwa pliku i folderów też bywa daną osobową („Kowalski_umowa.pdf”)
     d.segments.push({ label: 'Nazwa pliku i folderów', text: rel.replace(/\.[^.]+$/, '').replace(/[_\\/›]+/g, ' / ') })
-    const all = d.segments.map((s) => fold(s.text).t), scan = d.segments.flatMap((s, i) => (s.ocr ? [all[i]] : []))
-    for (const f of [...this.det.detect(all.join('\n\n')), ...(scan.length ? this.det.detect(scan.join('\n\n'), true) : [])]) this.reg.add(f, d.id)
+    const weak = d.segments.filter((s) => s.weak).map((s) => fold(s.text).t)
+    const all = d.segments.map((s) => (s.weak ? '' : fold(s.text).t)), scan = d.segments.flatMap((s, i) => (s.ocr ? [all[i]] : []))
+    for (const f of [...this.det.detect(all.join('\n\n'), { rows: d.kind === 'dxf' }), ...(scan.length ? this.det.detect(scan.join('\n\n'), { ocr: true }) : []), ...(weak.length ? this.det.detect(weak.join('\n\n'), { rules: true, rows: true }) : [])]) this.reg.add(f, d.id)
+    for (const x of d.dxf?.roles ?? []) { const f = this.role(x); if (f) this.reg.add(f, d.id) }
     for (const n of d.mail?.people ?? []) this.reg.add(this.headerPerson(n), d.id)
     for (const a of d.mail?.files ?? []) {
       const r = `${rel} › ${a.name}`
@@ -89,6 +98,22 @@ export class Batch {
   private headerPerson(n: string): Finding {
     const f = (cat: Cat, conf: number): Finding => ({ value: n, cat, src: 'naglowek', conf })
     return this.det.hasFirstName(n.split(/\s+/)) ? f('OSOBA', 3) : INSTITUTION.test(n) ? f('URZAD', 2) : COMPANYISH.test(n) || n === n.toUpperCase() ? f('FIRMA', 2) : f('OSOBA', 2)
+  }
+  private readDxf(d: Doc) {
+    d.dxf = new DxfFile(d.data)
+    d.data = new ArrayBuffer(0) // treść jest już w pamięci jako tekst
+    d.segments = d.dxf.segments; d.warnings = d.dxf.warnings
+    d.masks = d.dxf.spaces.map(() => []); d.cuts = d.dxf.spaces.map(() => [])
+    if (!d.dxf.fields.length) d.warnings.push('W rysunku nie ma napisów. Jeśli je widać, zostały zamienione na linie: sprawdź rysunek wzrokowo i zasłoń dane prostokątem.')
+  }
+  /** Atrybut tabliczki nazwany „PROJEKTANT” albo „INWESTOR” mówi, co w nim jest, nawet gdy model tego nie rozpozna. */
+  private role({ value, cat }: Role): Finding | null {
+    const v = value.replace(/^(?:(?:mgr|inż|dr|hab|arch|tech)\.?\s*)+/iu, '').trim(), words = v.split(/\s+/)
+    if (!/\p{L}{3}/u.test(v) && cat !== 'UPRAWNIENIA') return null
+    if (cat === 'UPRAWNIENIA') return /\d{2}/.test(v) ? { value: v, cat, src: 'podpowiedz', conf: 3 } : null
+    if (words.every((w) => STOP_CAP.has(upFirst(w.toLowerCase())) || this.det.isTradeTerm(w)) || this.det.isNever(v)) return null
+    if (cat === 'OSOBA') return /\d/.test(v) || words.length > 4 ? null : { value: v, cat, src: 'podpowiedz', conf: 3 }
+    return { value: v, cat: cat === 'FIRMA' && this.det.hasFirstName(words) && words.length < 4 ? 'OSOBA' : cat, src: 'podpowiedz', conf: 2 }
   }
   private async readPdf(d: Doc) {
     const pdf = new Pdf(await this.env.pdfium(), d.data)
@@ -164,7 +189,9 @@ export class Batch {
     for (const e of all.filter((x) => x.cat !== 'FIRMA' && x.src === 'model' && x.conf <= 2 && all.every((y) => y.group !== x.group || firmOf(y)))) { const f = firmOf(e); if (f) this.reg.attach(e.value, f) }
     for (const d of this.docs) {
       for (const [core, e] of firms) if (d.segments.some((s) => fold(s.text).t.replace(/\s+/g, ' ').toLowerCase().includes(core.toLowerCase()))) this.reg.attach(core, e, d.id)
-      for (const w of new Set(d.segments.flatMap((s) => loose(s.text)))) {
+      // nazwy warstw i bloków bywają pisane małymi literami („kowalski_opisy”), a część z nich jest poza przeglądem, bo wygląda na nazwy techniczne
+      const hidden = d.dxf ? [d.dxf.quiet, ...d.segments.filter((s) => s.weak).map((s) => s.text)].join('\n').toLowerCase().match(/\p{L}{4,}(?:-\p{L}+)?/gu) ?? [] : []
+      for (const w of new Set([...d.segments.flatMap((s) => loose(s.text)), ...loose(d.dxf?.quiet ?? ''), ...hidden.filter((w) => by.get(w.slice(0, 3))?.some(([n]) => n === w)).map(upFirst)])) {
         const l = w.toLowerCase(), old = this.reg.entries.get(l)
         if ((old && this.reg.effConf(old) >= 2) || common(w)) continue
         const hit = by.get(l.slice(0, 3))?.find(([n, e]) => same(l, n, e))
@@ -195,8 +222,17 @@ export class Batch {
     this.recount()
     return this.state()
   }
-  addMask(id: string, page: number, box: Box) { this.doc(id).masks[page].push(box); return this.state() }
-  dropMask(id: string, page: number, i: number) { this.doc(id).masks[page].splice(i, 1); return this.state() }
+  addMask(id: string, page: number, box: Box) {
+    const d = this.doc(id)
+    if (d.dxf) {
+      const cut = cutUnder(this.drawing(id, page), box, d.dxf.type)
+      if (!cut.ents.size && !cut.blank.size) throw new Error('Pod prostokątem nic nie ma. Kreska musi leżeć w nim w całości, więc obejmij ją z zapasem')
+      d.cuts[page].push(cut)
+    }
+    d.masks[page].push(box)
+    return this.state()
+  }
+  dropMask(id: string, page: number, i: number) { const d = this.doc(id); d.masks[page].splice(i, 1); d.cuts[page]?.splice(i, 1); return this.state() }
 
   // ---------- podgląd ----------
   state(): State {
@@ -205,7 +241,7 @@ export class Batch {
       mode: r.mode, catOn: { ...r.catOn }, skipped: this.skipped,
       entries: [...r.entries.values()].map((e) => ({ key: e.key, value: e.value, cat: e.cat, token: r.token(e), on: e.on, conf: r.effConf(e), src: e.src, user: e.user, count: e.count, docs: e.docs.size })),
       docs: this.docs.map((d) => ({
-        id: d.id, rel: d.rel, kind: d.kind, parent: d.parent, warnings: d.warnings, error: d.error, pages: d.pages.length, masks: d.masks.reduce((a, m) => a + m.length, 0), out: d.out,
+        id: d.id, rel: d.rel, kind: d.kind, parent: d.parent, warnings: d.warnings, error: d.error, pages: d.pages.length, spaces: d.dxf?.spaces.map((s) => s.label), masks: d.masks.reduce((a, m) => a + m.length, 0), out: d.out,
         segments: d.segments.map((s) => ({ label: s.label, page: s.page, ocr: s.ocr })), found: [...r.entries.values()].filter((e) => e.on && e.docs.has(d.id)).length,
       })),
     }
@@ -227,6 +263,29 @@ export class Batch {
     const d = this.doc(id), p = d.pages[page]
     return { masks: d.masks[page] ?? [], boxes: this.marks(p.text).flatMap(([s, e, x]) => rects(p, s, e).map((box) => ({ box, key: x.key, on: x.on, token: this.reg.token(x) }))) }
   }
+  private drawn: { key: string; m: DxfModel } | null = null
+  /** Rysunek (model albo arkusz) do narysowania na ekranie. */
+  drawing(id: string, space: number): DxfModel {
+    const key = `${id}|${space}`, x = this.doc(id).dxf!
+    if (this.drawn?.key !== key) this.drawn = { key, m: parseDxf(x.src, { block: x.spaces[space].block, ids: true, text: (e) => x.textOf(e)?.t }) }
+    return this.drawn.m
+  }
+  /** Zaznaczenia na rysunku i to, co się zmieni „na gotowo”. */
+  look(id: string, space: number): DxfLook {
+    const d = this.doc(id), x = d.dxf!, marks: DxfMark[] = [], texts: DxfLook['texts'] = [], cut = this.cut(d)
+    for (const [ent, sp] of x.marks((t) => this.marks(t))) {
+      const t = x.textOf(ent)!.t
+      for (const [s, e, m] of sp) for (let a = s; a < e;) { // znaleziona wartość może przechodzić do następnego wiersza
+        const nl = t.indexOf('\n', a), b = nl < 0 || nl > e ? e : nl, from = t.lastIndexOf('\n', a - 1) + 1
+        if (b > a) marks.push({ ent, line: t.slice(0, a).split('\n').length - 1, from: a - from, to: b - from, key: m.key, on: m.on, token: this.reg.token(m) })
+        a = b + 1
+      }
+      const on = sp.filter(([, , m]) => m.on)
+      if (on.length) texts.push([ent, onText(t, on.map(([s, e, m]) => [s, e, this.reg.token(m)])).split('\n')])
+    }
+    return { marks, texts, masks: d.masks[space], cut: [...cut.ents, ...cut.blank] }
+  }
+  private cut = (d: Doc): Cut => ({ ents: new Set(d.cuts.flat().flatMap((c) => [...c.ents])), blank: new Set(d.cuts.flat().flatMap((c) => [...c.blank])) })
   async image(id: string, page: number): Promise<{ px: Uint8Array; w: number; h: number; pw: number; ph: number }> {
     const d = this.doc(id), pdf = new Pdf(await this.env.pdfium(), d.data)
     try { const r = pdf.render(page, 144, false, 4e6); return { px: r.px, w: r.w, h: r.h, pw: d.pages[page].w, ph: d.pages[page].h } } finally { pdf.close() }
@@ -264,7 +323,7 @@ export class Batch {
   private async exportDoc(d: Doc, opt: { noImages: boolean; txt: boolean }, used: Set<string>): Promise<Result['files']> {
     const parts = d.rel.split(' › '), base = this.rename(parts[0]).replace(/\.[^./]+$/, '')
     const stem = parts.length > 1 ? `${base}__zal_${parts.slice(1).map((x) => this.rename(x).replace(/\.[^./]+$/, '').replace(/\//g, '_')).join('__')}` : base
-    const ext = d.kind === 'pdf' ? '.pdf' : d.kind === 'docx' ? '.docx' : '.txt'
+    const ext = d.kind === 'pdf' ? '.pdf' : d.kind === 'docx' ? '.docx' : d.kind === 'dxf' ? '.dxf' : '.txt'
     let name = stem
     for (let k = 2; used.has(name.toLowerCase()); k++) name = `${stem}_${k}`
     used.add(name.toLowerCase())
@@ -282,6 +341,11 @@ export class Batch {
       n = r.n; issues.push(...r.issues); check = docxText(r.data)
       out.push({ name: name + ext, data: r.data })
       if (opt.txt) out.push({ name: `${name} (tekst).txt`, data: new TextEncoder().encode(d.segments.filter((s) => !/^(Metadane|Nazwa pliku|Autorzy)/.test(s.label)).map((s) => `=== ${s.label} ===\n${rep(s.text).text}`).join('\n\n')) })
+    } else if (d.dxf) {
+      const r = d.dxf.write(this.reg, this.cut(d)), back = new DxfFile(r.data.buffer as ArrayBuffer) // gotowy plik czytamy od nowa, tak jak zrobi to CAD
+      n = r.n + d.masks.flat().length; left = back.left(this.reg, blank); check = back.segments.map((s) => s.text).join('\n\n')
+      out.push({ name: name + ext, data: r.data })
+      if (opt.txt) out.push({ name: `${name} (tekst).txt`, data: new TextEncoder().encode(back.segments.filter((s) => s.parts).map((s) => `=== ${s.label} ===\n${s.text}`).join('\n\n')) })
     } else {
       const src = d.mail ? `${d.mail.head}\n\n${d.mail.body}` : d.segments[0].text, r = rep(src)
       n = r.n

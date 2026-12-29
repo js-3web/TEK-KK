@@ -79,15 +79,21 @@ const ID_RULES: [Cat, RegExp, (s: string) => boolean, string][] = [
 ]
 const KW = ID_RULES.map(([, , , k]) => new RegExp(`(?:${k})\\s*(?:nr|numer)?\\s*[:.]?\\s*$`, 'iu'))
 const PHONE = rx(`${NB}(?:(?:\\+|00)48[\\s\\-]?)?(?:\\d{3}[\\s\\-]?\\d{3}[\\s\\-]?\\d{3}|\\(?\\d{2}\\)?[\\s\\-]?\\d{3}[\\s\\-]?\\d{2}[\\s\\-]?\\d{2})${NA}`)
+const DRAWING_NO = /(?<![\p{L}])(?:rys(?:un\p{L}*)?|ark(?:usz\p{L}*)?|poz(?:ycj\p{L}*)?|tab(?:el\p{L}*)?|str(?:on\p{L}*)?|detal\p{L}*|przekr\p{L}*|rewizj\p{L}*|rew|norm\p{L}*)\.?\s*$/iu
 const PHONE_KW = /(tel|telefon|kom|tel\.\s*kom|fax|faks|mobile|phone)\.?\s*:?\s*$/iu
 const ADDRESS = rx(`(?<![${L}.])(?:ul\\.|ulica|ulicy|al\\.|aleja|alei|os\\.|osiedle|osiedlu|pl\\.|plac|placu)\\s+((?:\\d+\\s+)?[${UP}0-9][${L}.\\-]*(?:\\s+[${UP}IVX][${L}.\\-]*){0,3}(?:\\s+\\d+[A-Za-z]?(?:\\s*\\/\\s*\\d+[A-Za-z]?)?(?:\\s*(?:m\\.|lok\\.)\\s*\\d+)?)?)`)
 const POSTAL_CITY = rx(`${B}\\d{2}-\\d{3}\\s+(${CAP}(?:[ \\-]${CAP}){0,2})`)
 const TITLE_PERSON = rx(`${B}(?:Pan|Pani|Pana|Panu|Panem|Panią|Panowie|Państwo|mgr|inż\\.|dr|prof\\.|adw\\.|adwokat|r\\.\\s?pr\\.|radca prawny|notariusz|architekt|arch\\.|tech\\.)\\s+(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){0,2})`)
-const ROLE_PERSON = rx(`(?:Projektant|Projektował|Sprawdzający|Sprawdził|Sporządził|Opracował|Opracowała|Autor|Inwestor|Kierownik budowy|Kierownik robót|Inspektor nadzoru|Pełnomocnik|Zleceniodawca|Zleceniobiorca|Właściciel|Wnioskodawca|Asystent projektanta|Rzeczoznawca|Podpis|Imię i nazwisko|Sprawę prowadzi|Sprawę prowadząc[ya]|Sporządziła|Podpisał|Podpisała|Z upoważnienia|z up\\.|Z up\\.|Otrzymuje|Otrzymują|Do wiadomości|Strona postępowania)\\s*:?\\s*(?:\\d+[.)]\\s*)?(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})`)
+const ROLE_PERSON = rx(`(?:Projektant|Projektował|Sprawdzający|Sprawdził|Sporządził|Opracował|Opracowała|Autor|Inwestor|Kierownik budowy|Kierownik robót|Inspektor nadzoru|Pełnomocnik|Zleceniodawca|Zleceniobiorca|Właściciel|Wnioskodawca|Asystent projektanta|Asystent|Rzeczoznawca|Projektowała|Sprawdziła|Rysował|Rysowała|Kreślił|Kreśliła|Weryfikował|Weryfikowała|Zatwierdził|Zatwierdziła|Podpis|Imię i nazwisko|Sprawę prowadzi|Sprawę prowadząc[ya]|Sporządziła|Podpisał|Podpisała|Z upoważnienia|z up\\.|Z up\\.|Otrzymuje|Otrzymują|Do wiadomości|Strona postępowania)\\s*:?\\s*(?:\\d+[.)]\\s*)?(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})`)
+const ROLES = ROLE_PERSON.source.slice(0, ROLE_PERSON.source.indexOf('\\s*:?'))
+const INI = `(?:[${UP}]\\.[ \\t]?){1,2}[${UP}][${LO}${UP}]{2,}(?:-[${UP}][${LO}${UP}]{2,})?` // „J. Kowalski”, „J.KOWALSKI”
+const NAMED_INITIAL = rx(`(?:${ROLES}\\s*:?\\s*(?:\\d+[.)]\\s*)?|${B}(?:Pan|Pani|Pana|Panu|Panem|Panią)\\s+|${B}${DEG}\\s*)(?:${DEG}\\s*)*(${INI})`)
 const RESIDENT = rx(`${B}(?:zam\\.|zamieszkał[aye]?|zamieszkali|z siedzibą)\\s+(?:w|we)\\s+(${CAP}(?:[ \\-]${CAP}){0,2})`)
 const SIGN_KW = rx(`z\\s+up\\.|z\\s+upoważnienia|up\\.\\s|podpisano|podpis[${L}]*|z\\s+poważaniem|pozdrawiam|starost[${L}]*|wójt[${L}]*|burmistrz[${L}]*|prezydent[${L}]*|naczelnik[${L}]*|kierownik[${L}]*|dyrektor[${L}]*|inspektor[${L}]*|zastępca|sekretarz[${L}]*|główny specjalista|specjalista|podinspektor|referent|\\/-\\/|\\/podpis|sprawę prowadzi[${L}]*`, 'i')
 const SIGN_NAME = rx(`^[ \\t/\\-–—(>]*(?:(?:mgr|inż\\.?|dr|hab\\.|arch\\.|prof\\.)\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})[ \\t/)\\-–—.\\r]*$`, 'm')
-const INITIAL_SIGN = rx(`^[ \\t>]*([${UP}]\\.[ \\t]?[${UP}][${LO}]{2,}(?:-[${UP}][${LO}]{2,})?)[ \\t.\\r]*$`, 'm')
+const INITIAL_SIGN = rx(`^[ \\t>]*(?:${DEG}\\s*)*(${INI})[ \\t.\\r]*$`, 'm')
+/** Ścieżka z komputera albo serwera zdradza nazwy folderów: klientów, projektów, użytkownika. */
+export const PATH = /(?<![\p{L}\p{N}])(?:[A-Za-z]:|\\\\[^\\/\s:*?"<>|]+)[\\/](?:[^\\/:*?"<>|\r\n]+[\\/])*(?:[^\\/:*?"<>|\r\n]*?\.[A-Za-z\d]{2,5}(?![\p{L}\p{N}])|[^\\/:*?"<>|\s]*)/gu
 
 // Symbole terenów z planu miejscowego (A12P, 3KDWu, 1TE/TK) to nie firmy. Skrótowce (PKP, ZUS) nadal ukrywamy.
 const PC = '(?:MN|MW|MU|RM|RU|ZL|ZP|ZD|ZC|ZN|ZE|WS|KDW|KDG|KDZ|KDL|KDD|KDS|KDA|KD|KK|KS|KP|TE|TK|TC|TW|TG|TO|EE|IT|US|UP|UH|UO|UZ|UK|PU|PG|P|U|R|E|W|K|G|T|O|N)'
@@ -108,14 +114,18 @@ const INST_PLACE = new RegExp(`(?:${B}w|${B}we|Gminy|Gmina|Gminie|Miasta|Miasto|
 const FILE_LIKE = /[\p{L}\p{N}_-]+\.(?:dotm|dotx|docx|doc|pdf|xlsx|xls|dwg|dxf|jpg|png|txt|rtf|odt|msg|eml|zip)/iu
 const STOP_NER = new Set([...STOP_CAP, 'KRS', 'NIP', 'REGON', 'PESEL', 'Tel', 'Fax', 'E-mail', 'Email', 'Ul', 'Nr', 'Sp', 'Sp.', 'Dz', 'Faktura', 'VAT'])
 const NER_MAP: Record<string, Cat> = { persName: 'OSOBA', orgName: 'FIRMA', placeName: 'MIEJSCOWOSC', geogName: 'MIEJSCE', date: 'DATA' }
+/** Oznaczenia techniczne, które model bierze za firmy: „HEB 200”, „C30/37”, „S235JR”, „YKY 5x16”, „L=4610”. Bez nich rysunek i specyfikacja są bezużyteczne. */
+const TECH = /^(?:HE[ABM]|IPE|IPN|INP|UPN|UPE|UNP|RHS|SHS|CHS|EPS|XPS|PIR|PUR|PVC|PEHD|HDPE|PEX|YA?KY|YDY\p{L}*|NYM|RAL|X0|[\p{L}Ø]{1,4}=\S+|(?:HE[ABM]?|IPE|IPN|UPN|UPE|[BCDLMRSXØ]|DN|PN|RE?I?|EI|X[ACDFMS]|fi)\d[\d.,/x×]*\p{Lu}{0,3}\d?|\d[\d.,/x×*]*)$/u
 const SOFT = new Set<Cat>(['OSOBA', 'FIRMA', 'MIEJSCOWOSC', 'MIEJSCE', 'ADRES']) // kategorie „zgadywane”
 const EDGE = /^[.,;:()[\]„”"'\-–/]+|[.,;:()[\]„”"'\-–/]+$/g
 const cut = (s: string, set: string) => { let a = 0, b = s.length; while (a < b && set.includes(s[a])) a++; while (b > a && set.includes(s[b - 1])) b--; return s.slice(a, b) }
 /** Forma prawna na końcu nazwy: „Budex Sp. z o.o.” i „Budex” to ta sama firma. */
 export const LEGAL = /(?<![\p{L}\p{N}_])(sp\.?\s*z\s*o\.?\s*o\.?|s\.\s*a\.?|sp\.?\s*[jk]\.?|sp\.?|spółka.*)$/iu
+const LEGAL_ONLY = /^\s*(?:sp\.|s\.|spółka)/i
 const bare = (s: string) => cut(norm(s), ' .,;:()')
 export const upFirst = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
 const titled = (s: string) => s.toLowerCase().replace(/\p{L}+/gu, upFirst)
+const NAMED = new Set<Cat>(['OSOBA', 'FIRMA', 'MIEJSCOWOSC', 'MIEJSCE'])
 export const prefixLen = (a: string, b: string) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k }
 
 const isTrade = (w: string) => TRADE.has(w)
@@ -129,6 +139,36 @@ function likeTrade(w: string): boolean {
   let r = tradeStem.get(w)
   if (r === undefined) { r = w.length >= 4 && !SURNAME_END.test(w) && [...TRADE].some((t) => Math.abs(w.length - t.length) <= 3 && prefixLen(w, t) >= Math.max(4, t.length - 2)); tradeStem.set(w, r) }
   return r
+}
+
+// ---------- TEKST PISANY WIELKIMI LITERAMI ----------
+// Tabliczki rysunkowe pisze się wersalikami, a wzorce i model rozpoznają nazwisko po wielkiej literze NA POCZĄTKU wyrazu.
+// Dlatego szukamy w kopii „MGR INŻ. JAN KOWALSKI” -> „mgr inż. Jan Kowalski”. Długość się nie zmienia, więc wartość bierzemy z oryginału.
+const SMALL = new Set('w we z ze i lub oraz do na dla od po pod przy nad nr ul al os pl dz ark obr gm pow woj m st lok mgr inż arch hab dr upr spr rys tel kom fax faks e-mail mail sp o j k budowy robót nadzoru projektanta nazwisko prowadzi obręb działka działki działek numer ewidencyjny ewid produkcyjny magazynowy usługowy biurowy przemysłowy mieszkalny socjalny jednorodzinny wielorodzinny gospodarczy techniczny'.split(' '))
+const ROLE_UP = /^(?:Projekt(?:ant|ował)|Sprawdz|Opracował|Rysował|Kreślił|Weryfikował|Zatwierdził|Sporządził|Autor|Inwestor|Kierownik|Inspektor|Pełnomocnik|Asystent|Rzeczoznawca|Podpis|Zamawiając|Wykonawc|Właściciel|Wnioskodawca|Zlecenio)/
+const LETTERS = new RegExp(`(?<![\\p{L}\\p{N}/])\\p{Lu}+(?:-\\p{Lu}{2,})*(?![\\p{L}\\p{N}/]|-\\d)`, 'gu')
+export function decaps(text: string, lemma: (w: string) => string = (w) => w): string {
+  return text.split('\n').map((line) => {
+    const up = line.match(/\p{Lu}/gu)?.length ?? 0, low = line.match(/\p{Ll}/gu)?.length ?? 0
+    if (up < 4) return line
+    const mixed = low > up * 0.15 // „SPRAWDZIŁ: J. Kowalski”: zmieniamy tylko samą rolę i tytuł
+    const ws = [...line.matchAll(LETTERS)], name = (k: number) => !!ws[k] && FIRST_NAMES.has(upFirst(ws[k][0].toLowerCase()))
+    let out = '', last = 0
+    ws.forEach((m, k) => {
+      const w = m[0], l = w.toLowerCase(), t = titled(w), gap = line.slice(last, m.index)
+      const person = name(k) || name(k - 1) || name(k + 1) || /(?:^|[^\p{L}])(?:mgr|inż\.?|arch\.|dr|\p{Lu}\.)\s*$/u.test(out + gap)
+      const trade = isTrade(l) || isTrade(lemma(l).toLowerCase()) || likeTrade(l)
+      const v = l.length !== w.length ? w
+        : ROLE_UP.test(t) ? t
+        : mixed ? (/^(?:mgr|inż|arch|dr|upr|ul|budowy|robót|nadzoru|projektanta)$/.test(l) ? l : w)
+        : SMALL.has(l) || (l.length > 4 && SMALL.has(lemma(l).toLowerCase())) ? (l.length === 1 && /^\.\s?\p{Lu}{3,}/u.test(line.slice(m.index + 1)) ? w : l) // „J. KOWALSKI” to inicjał, „SP. J.” nie
+        : name(k) ? t
+        : (w.length < 4 && !person) || isPlanSymbol(w) ? w
+        : trade && !person && !STOP_CAP.has(t) ? l : t
+      out += gap + v; last = m.index + w.length
+    })
+    return out + line.slice(last)
+  }).join('\n')
 }
 
 /** Początek i koniec wybranej grupy wzorca. */
@@ -158,25 +198,41 @@ export class Detector {
     return w.every((x, i) => isTrade(x) || (lem.length === w.length && isTrade(lem[i])) || /^\d+$/.test(x) || likeTrade(x))
   }
   isNever = (v: string) => [v, this.lemma(v), v.replace(LEGAL, '')].some((x) => this.never.has(bare(x)))
-  hasFirstName = (words: string[]) => words.map((w) => cut(w, '.,;:()')).some((w) => FIRST_NAMES.has(w) || (w.length > 2 && FIRST_NAMES.has(upFirst(this.lemma(w)))))
+  hasFirstName = (words: string[]) => words.map((w) => cut(w, '.,;:()')).some((w) => FIRST_NAMES.has(w) || (w.length > 2 && FIRST_NAMES.has(titled(w))) || (w.length > 2 && FIRST_NAMES.has(upFirst(this.lemma(w)))))
 
-  detect(text: string, ocr = false): Finding[] {
+  /** ocr: tekst ze skanu. rules: bez modelu językowego, dla nazw technicznych (warstwy, bloki), w których model widzi firmy na każdym kroku.
+   *  rows: każdy wiersz to osobny napis (rysunek), więc nazwa firmy nie przechodzi z wiersza do wiersza. */
+  detect(orig: string, { ocr = false, rules = false, rows = false } = {}): Finding[] {
+    const text = ocr ? orig : decaps(orig, this.lemma)
     const found: Finding[] = [], spans: [number, number][] = [], sure = new Set<string>()
     const free = (s: number, e: number) => !spans.some(([a, b]) => e > a && s < b)
     const add: Add = (cat, s, e, src, conf = 3, hint) => {
       const num = cat === 'NR_DOKUMENTU' || cat === 'KWOTA'
-      const val = num ? cut(text.slice(s, e), ' \t\n,;:()').replace(/\.+$/, '') : cut(text.slice(s, e), ' \t\n,;:.()')
+      const val = num ? cut(orig.slice(s, e), ' \t\n,;:()').replace(/\.+$/, '') : cut(orig.slice(s, e), ' \t\n,;:.()')
       if (val.length < 2 || (/^\d+$/.test(val) && val.length < 5 && cat !== 'KWOTA')) return // „12” podmienione wszędzie zniszczyłoby dokument
+      const seen = text.slice(s, e), caps = seen !== orig.slice(s, e)
+      if (caps && src === 'model' && conf > 1 && !(cat === 'OSOBA' && this.hasFirstName(seen.split(/\s+/))) && !(cat === 'MIEJSCOWOSC' && (/(?:^|\s)(?:we?|m\.|gm\.|lokalizacja\s*:?|adres[^:\n]*:|miejscowość\s*:?)\s+$/i.test(text.slice(Math.max(0, s - 40), s)) || /^\s*,\s*(?:ul|al|os|pl)\./.test(text.slice(e, e + 6))))
+        && !(cat === 'FIRMA' && /^(?:pracownia|biuro|zakład|przedsiębiorstwo|firma|studio|grupa|zespół|p\.?p?\.?h\.?u)\s/i.test(seen) && !/(?:ow[aey]|n[aey]|projekt\p{L}*|budow\p{L}*)$/iu.test(seen))) conf = 1 // wersaliki: model zgaduje częściej
+      if (caps && !hint && NAMED.has(cat)) hint = this.lemma(cut(seen, ' \t\n,;:.()'))
       spans.push([s, e]); found.push({ value: val, cat, src, conf, hint })
     }
     if (ocr) this.scan(text, free, add)
+    for (const m of text.matchAll(PATH)) add('INNE', m.index, m.index + m[0].length, 'regula')
     for (const m of text.matchAll(OCR_PHONE_KW)) this.phone(m, free, add, 'regula')
 
     for (const [cat, re, g] of RULES) for (const m of text.matchAll(re)) {
       if (!m.indices![g]) continue
-      const [s, e] = at(m, g)
+      const [s0, e] = at(m, g)
+      let s = s0
+      if (cat === 'FIRMA') { // „Budowa Hali „Stalbet” S.A.”: nazwa zaczyna się od cudzysłowu, a wyrazy branżowe przed nią zostają
+        const nl = m[g].lastIndexOf('\n')
+        if (rows && nl >= 0 && !LEGAL_ONLY.test(m[g].slice(nl))) s += nl + 1
+        const q = text.slice(s, e).search(/[„"][\p{L}\p{N}]/u)
+        if (q > 0) s += q
+        else for (let w = /^(\S+)\s+(?=\S+\s+\S)/.exec(text.slice(s, e)); w && (ROLE_UP.test(w[1]) || STOP_CAP.has(cut(w[1], '.,:')) && this.isTradeTerm(w[1])); w = /^(\S+)\s+(?=\S+\s+\S)/.exec(text.slice(s, e))) s += w[0].length
+      }
       if (!free(s, e)) continue
-      if (cat === 'NR_DOKUMENTU' && !(/[/-]|\p{L}/u.test(m[g]) || m[g].length >= 5)) continue // „rys. nr 3” to nie dane
+      if (cat === 'NR_DOKUMENTU' && (!(/[/-]|\p{L}/u.test(m[g]) || m[g].length >= 5) || DRAWING_NO.test(text.slice(Math.max(0, m.index - 16), m.index)))) continue // „rys. nr K-01” to nie dane
       add(cat, s, e, 'regula')
     }
     ID_RULES.forEach(([cat, re, ok], k) => {
@@ -191,8 +247,17 @@ export class Detector {
       if (PHONE_KW.test(text.slice(Math.max(0, s - 20), s)) || /[\s-]/.test(m[0].trim()) || /^(\+|00)/.test(m[0])) add('TELEFON', s, e, 'regula')
     }
     for (const [cat, re, src] of [['ADRES', ADDRESS, 'regula'], ['MIEJSCOWOSC', POSTAL_CITY, 'regula'], ['MIEJSCOWOSC', RESIDENT, 'podpowiedz']] as [Cat, RegExp, Source][])
-      for (const m of text.matchAll(re)) { const [s, e] = at(m); if (free(s, e)) add(cat, s, e, src) }
+      for (const m of text.matchAll(re)) {
+        let [s, e] = at(m)
+        if (rows && cat === 'ADRES') { // na rysunku „os. 12” to oś, a następny wiersz to już inny napis
+          const nl = text.slice(s, e).indexOf('\n')
+          if (nl >= 0) e = s + nl
+          if (!/\p{L}{3}/u.test(text.slice(s, e)) || /^os\.\s+\d+\s/i.test(m[0])) continue
+        }
+        if (free(s, e)) add(cat, s, e, src)
+      }
 
+    for (const m of text.matchAll(NAMED_INITIAL)) { const [s, e] = at(m); if (free(s, e)) add('OSOBA', s, e, 'podpowiedz', 3) }
     for (const re of [ROLE_PERSON, TITLE_PERSON]) for (const m of text.matchAll(re)) {
       const [s, e0] = at(m), words = m[1].split(/\s+/)
       const stop = (w: string) => STOP_CAP.has(cut(w, '.'))
@@ -203,7 +268,7 @@ export class Detector {
       if (/^Pa[nń]/.test(m[0]) && !POST.test(words[0])) sure.add(v)
       add('OSOBA', s, e, 'podpowiedz', this.hasFirstName(words) ? 3 : 2)
     }
-    if (this.nlp) this.model(this.nlp, text, free, add)
+    if (this.nlp) this.model(this.nlp, text, free, add, rules)
     this.signatures(text, free, add)
 
     const low = text.toLowerCase()
@@ -211,7 +276,7 @@ export class Detector {
     return found.filter((f) => {
       if (this.isNever(f.value)) return false
       if (!SOFT.has(f.cat) || (f.src !== 'model' && f.src !== 'podpowiedz')) return true
-      return sure.has(f.value) || !this.isTradeTerm(f.value) && !f.value.split(/\s+/).every((w) => isPlanSymbol(cut(w, '.,;:()')))
+      return sure.has(f.value) || !this.isTradeTerm(f.value) && !f.value.split(/\s+/).every((x) => { const w = cut(x, '.,;:()'); return isPlanSymbol(w) || TECH.test(w) || this.isTradeTerm(w) })
     })
   }
 
@@ -235,13 +300,13 @@ export class Detector {
     })
   }
 
-  private model(nlp: Nlp, text: string, free: (s: number, e: number) => boolean, add: Add) {
+  private model(nlp: Nlp, text: string, free: (s: number, e: number) => boolean, add: Add, rules = false) {
     const low = new Set(text.match(new RegExp(`(?<![${L}])[${LO}]{3,}(?![${L}])`, 'gu')) ?? []) // wyrazy pisane małą literą
     for (let start = 0; start < text.length;) { // długi tekst dzielimy na części po ok. 20 tys. znaków, na końcu akapitu
       let end = Math.min(text.length, start + 20000)
       if (end < text.length) { const c = text.lastIndexOf('\n', end - 1); if (c >= start + 5000) end = c }
       const toks = nlp.tokenize(text.slice(start, end)), tag = nlp.tag(toks)
-      for (const x of nlp.ents(toks)) {
+      if (!rules) for (const x of nlp.ents(toks)) {
         const cat = NER_MAP[x.label]
         if (!cat) continue
         if (cat === 'DATA') { const s = toks[x.a].s + start, e = toks[x.b - 1].e + start; if (text.slice(s, e).trim().length >= 3 && free(s, e)) add(cat, s, e, 'model') }
