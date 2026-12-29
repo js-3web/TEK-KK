@@ -6,8 +6,13 @@ import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
 export type Box = [number, number, number, number] // x0, y0, x1, y1 w punktach, od lewego górnego rogu widocznej strony
 export interface PageText { w: number; h: number; text: string; boxes: (Box | null)[]; ocr: boolean; px?: number }
 export interface OcrChar { t: string; b: Box }
-/** Czyta tekst z obrazu w odcieniach szarości. Wynik: wiersze, w nich wyrazy, w nich znaki (w pikselach). */
-export type Ocr = (gray: Uint8Array, w: number, h: number, signal?: AbortSignal) => Promise<OcrChar[][][]>
+/** strona: zwykły układ, akapity i tabele. rozrzucone: pojedyncze napisy, np. na rysunku. Tam szukanie akapitów trwa dziesięć razy dłużej i gubi napisy. */
+export type OcrMode = 'strona' | 'rozrzucone'
+export interface OcrWord { chars: OcrChar[]; conf: number }
+/** Czyta tekst z obrazu w odcieniach szarości. Wynik: wiersze, w nich wyrazy ze znakami (w pikselach) i pewnością 0-100. */
+export type Ocr = (gray: Uint8Array, w: number, h: number, mode: OcrMode, signal?: AbortSignal) => Promise<OcrWord[][]>
+/** Obraz: k to liczba pikseli na punkt, x i y to położenie wycinka na stronie. */
+export interface Shot { px: Uint8Array; w: number; h: number; k: number; x: number; y: number }
 export interface PageInfo { images: Box[]; imageArea: number; paths: number }
 
 const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
@@ -139,21 +144,21 @@ export class Pdf {
     })
   }
 
-  /** Obraz strony. gray: jeden bajt na piksel (do czytania skanu), inaczej RGBA. */
-  render(i: number, dpi: number, gray = false, maxPx = 24e6): { px: Uint8Array; w: number; h: number; k: number } {
+  /** Obraz strony albo jej wycinka (clip, w punktach). gray: jeden bajt na piksel (do czytania skanu), inaczej RGBA. */
+  render(i: number, dpi: number, gray = false, maxPx = 24e6, clip?: Box): Shot {
     const m = this.m
     return this.withPage(i, (page) => {
-      const v = this.view(page), k = Math.min(dpi / 72, Math.sqrt(maxPx / (v.w * v.h))), w = Math.max(1, Math.round(v.w * k)), h = Math.max(1, Math.round(v.h * k)), ch = gray ? 1 : 4
+      const v = this.view(page), [x0, y0, x1, y1] = clip ?? [0, 0, v.w, v.h], k = Math.min(dpi / 72, Math.sqrt(maxPx / ((x1 - x0) * (y1 - y0)))), w = Math.max(1, Math.round((x1 - x0) * k)), h = Math.max(1, Math.round((y1 - y0) * k)), ch = gray ? 1 : 4
       const stride = w * ch + ((4 - ((w * ch) & 3)) & 3), size = stride * h, buf = m.pdfium.wasmExports.malloc(size)
       if (!buf) throw new Error('Za mało pamięci na tak dużą stronę')
       const bmp = m.FPDFBitmap_CreateEx(w, h, gray ? 1 : 4, buf, stride)
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff)
-      m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, gray ? 0x08 : 0x10)
+      m.FPDF_RenderPageBitmap(bmp, page, -Math.round(x0 * k), -Math.round(y0 * k), clip ? Math.round(v.w * k) : w, clip ? Math.round(v.h * k) : h, 0, gray ? 0x08 : 0x10)
       const src = this.heap.HEAPU8.subarray(buf, buf + size), px = new Uint8Array(w * h * ch)
       if (stride === w * ch) px.set(src); else for (let y = 0; y < h; y++) px.set(src.subarray(y * stride, y * stride + w * ch), y * w * ch)
       if (!gray) for (let q = 3; q < px.length; q += 4) px[q] = 255
       m.FPDFBitmap_Destroy(bmp); m.pdfium.wasmExports.free(buf)
-      return { px, w, h, k }
+      return { px, w, h, k, x: x0, y: y0 }
     })
   }
 }
@@ -167,22 +172,51 @@ export function needsOcr(t: PageText & { bad: number }, f: PageInfo): boolean {
   return t.boxes.filter((b) => b && f.images.some((r) => inside(b, r))).length < 100 // np. skan z dopisanym cyfrowym podpisem
 }
 
-/** Dokłada do strony tekst przeczytany z obrazu (poza miejscami, gdzie PDF ma już własny tekst). */
-export async function addOcr(t: PageText & { bad: number }, img: { px: Uint8Array; w: number; h: number; k: number }, ocr: Ocr, signal?: AbortSignal): Promise<PageText> {
+/** Kawałek strony do przeczytania. turn: obrócony o 90 stopni, czyli napisy pionowe. */
+interface Tile { box: Box; dpi: number; mode: OcrMode; turn: boolean }
+const LAP = 40 // kawałki zachodzą na siebie, żeby żaden wyraz nie został przecięty w obu
+/** Kartkę A4 czytamy w całości. Większy arkusz to zwykle rysunek: tabliczka i uwagi leżą przy prawej krawędzi (PN-EN ISO 7200),
+ *  więc ten pas czytamy dokładnie, a resztę szybciej, jako pojedyncze napisy. */
+export function tiles(w: number, h: number): Tile[] {
+  if (w * h < 7.5e5) return [{ box: [0, 0, w, h], dpi: OCR_DPI, mode: 'strona', turn: false }]
+  const x = Math.max(0, w - Math.max(560, Math.min(640, w * 0.4))), out: Tile[] = [], step = 1250
+  for (let y = 0; y < h; y += step) out.push({ box: [x, Math.max(0, y - LAP), w, Math.min(h, y + step + LAP)], dpi: OCR_DPI, mode: 'strona', turn: false })
+  if (x > 60) out.push({ box: [0, 0, Math.min(w, x + LAP), h], dpi: 200, mode: 'rozrzucone', turn: false }, { box: [0, 0, Math.min(90, x), h], dpi: 250, mode: 'rozrzucone', turn: true })
+  out.push({ box: [x, 0, w, h], dpi: 200, mode: 'rozrzucone', turn: true })
+  return out
+}
+/** Obrót obrazu o 90 stopni w prawo: napis biegnący z dołu do góry staje się poziomy. */
+function turned(g: Shot): Shot {
+  const px = new Uint8Array(g.w * g.h)
+  for (let y = 0; y < g.h; y++) for (let x = 0, r = y * g.w; x < g.w; x++) px[x * g.h + (g.h - 1 - y)] = g.px[r + x]
+  return { ...g, px, w: g.h, h: g.w }
+}
+
+/** Czyta stronę z obrazu i dokłada tekst tam, gdzie PDF nie ma własnego. `shot` daje obraz kawałka strony, przy drugim czytaniu już zamalowany. */
+export async function addOcr(t: PageText & { bad: number }, shot: (box: Box, dpi: number) => Shot, ocr: Ocr, signal?: AbortSignal): Promise<PageText> {
   const base = garbled(t.text, t.bad) ? { text: '', boxes: [] as (Box | null)[] } : t
   const own = base.boxes.filter((b): b is Box => !!b), chars: string[] = base.text ? [...base.text.split(''), '\n'] : [], boxes = base.text ? [...base.boxes, null] : []
-  for (const line of await ocr(img.px, img.w, img.h, signal)) {
-    let prev: Box | null = null
-    for (const word of line) {
-      if (!word.length) continue
-      const wb = word.map((c) => c.b).reduce(union).map((x) => x / img.k) as Box
-      if (own.some((b) => inside(wb, b) || inside(b, wb))) continue
-      if (prev) { chars.push(wb[0] - prev[2] > 1.5 * (wb[3] - wb[1]) ? '\n' : ' '); boxes.push(null) }
-      // każda litera dostaje prostokąt całego wyrazu: pojedyncze litery OCR obrysowuje niedokładnie i skrajna cyfra mogłaby wystawać
-      for (const c of word) for (const u of c.t.split('')) { chars.push(u); boxes.push(wb) }
-      prev = wb
+  for (const { box, dpi, mode, turn } of tiles(t.w, t.h)) {
+    const g = shot(box, dpi), img = turn ? turned(g) : g, fresh: Box[] = []
+    for (const line of await ocr(img.px, img.w, img.h, mode, signal)) {
+      let prev: Box | null = null
+      for (const { chars: word, conf } of line) {
+        if (!word.length || (turn && (conf < 60 || word.length < 2))) continue // przy obróconym obrazie poziome kreski udają litery
+        const q = word.map((c) => c.b).reduce(union), cut = (v: number, end: number, page: boolean) => !page && (v < 2 || v > end - 2)
+        const f: Box = turn ? [q[1], g.h - q[2], q[3], g.h - q[0]] : q // z powrotem do układu wycinka
+        // wyraz przecięty brzegiem wycinka: w całości przeczyta go sąsiedni kawałek
+        if (cut(f[0], Infinity, box[0] <= 0) || cut(f[2], g.w, box[2] >= t.w) || cut(f[1], Infinity, box[1] <= 0) || cut(f[3], g.h, box[3] >= t.h)) continue
+        const wb: Box = [f[0] / g.k + g.x, f[1] / g.k + g.y, f[2] / g.k + g.x, f[3] / g.k + g.y]
+        if (own.some((b) => inside(wb, b) || inside(b, wb))) continue
+        const size = turn ? wb[2] - wb[0] : wb[3] - wb[1], gap = !prev ? 0 : turn ? prev[1] - wb[3] : wb[0] - prev[2]
+        if (prev) { chars.push(gap > 1.5 * size ? '\n' : ' '); boxes.push(null) }
+        // każda litera dostaje prostokąt całego wyrazu: pojedyncze litery OCR obrysowuje niedokładnie i skrajna cyfra mogłaby wystawać
+        for (const c of word) for (const u of c.t.split('')) { chars.push(u); boxes.push(wb) }
+        prev = wb; fresh.push(wb)
+      }
+      if (prev) { chars.push('\n'); boxes.push(null) }
     }
-    if (prev) { chars.push('\n'); boxes.push(null) }
+    own.push(...fresh)
   }
   return { w: t.w, h: t.h, text: chars.join(''), boxes, ocr: true }
 }

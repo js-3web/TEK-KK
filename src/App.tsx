@@ -8,6 +8,7 @@ import { deviceName, isOpenAlert, MeContext, useAlerts, useLevel, useMe, useProj
 import { discardFailed, refreshAll, retryFailed, startStore, stopStore, useRow, useRows, useSync } from './lib/store'
 import { supabase } from './lib/supabase'
 import type { ModuleKey } from './lib/types'
+import { unsaved, useNewer, VERSION, versionText } from './lib/version'
 import { FirstPassword, LoginPage, PasswordForm } from './pages/login'
 import { Dashboard, ProjectSettings, ProjectsPage } from './pages/projects'
 import { AdminPage } from './pages/admin'
@@ -121,9 +122,11 @@ function Shell() {
         {top('', 'Wszystkie projekty', FolderKanban)}{top('zespol', 'Zespół i urlopy', Users)}{me.is_admin && top('admin', 'Administracja', ShieldCheck)}
         <div style={{ flex: 1, minHeight: 12 }} />
         <button className="nav" onClick={() => setAcc(true)}><Building2 /><span className="clip">{me.full_name}</span></button>
+        <p className="ver">{versionText(VERSION)}</p>
       </nav>
       <main className="main">
         <div className="top">{project && inProject && <span className="small muted clip">{project.name}{project.is_demo ? ', dane fikcyjne' : ''}</span>}<SyncBadge /></div>
+        <NewVersion />
         <div className="page"><Suspense fallback={<Empty title="Wczytuję…" />} key={key.split('/').slice(0, 3).join('/')}>{view()}</Suspense></div>
       </main>
       <nav className="bottom" aria-label="Skróty">{project ? bottom.map((i) => <a key={i.path} href={`#/p/${pid}/${i.path}`} className={inProject && mod === i.path ? 'on' : ''}><i.icon />{i.path === 'alerty' ? 'Alerty' : i.label}{i.path === 'alerty' && alerts > 0 && <span className="cnt">{alerts}</span>}{i.path === 'rozmowy' && unread > 0 && <span className="cnt">{unread > 99 ? '99+' : unread}</span>}</a>) : <a href="#/" className="on"><FolderKanban />Projekty</a>}<button onClick={() => setMenu(true)}><Menu />Więcej</button></nav>
@@ -135,6 +138,13 @@ function Shell() {
   )
 }
 
+/** Pasek „jest nowsza wersja”. Odświeża dopiero na kliknięcie, bo odświeżenie kasuje to, co jest tylko w pamięci karty. */
+function NewVersion() {
+  const v = useNewer(), [later, setLater] = useState('')
+  if (!v || later === v.nr) return null
+  const go = async () => { if (!unsaved.text || await confirmAsk('Odświeżyć teraz?', unsaved.text, 'Odśwież')) location.reload() }
+  return <div className="newver" role="status"><RefreshCw size={17} /><span className="grow">Jest nowsza wersja aplikacji ({v.nr}). Ty masz {VERSION.nr}. Odśwież, gdy skończysz to, co robisz.</span><button className="btn sm" onClick={() => void go()}>Odśwież</button><button className="btn sm ghost" onClick={() => setLater(v.nr)}>Później</button></div>
+}
 /** Stały znacznik: czy wszystko jest zapisane na serwerze i czy zmiany innych przychodzą na żywo. */
 function SyncBadge() {
   const s = useSync(), [open, setOpen] = useState(false)

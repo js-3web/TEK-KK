@@ -12,7 +12,7 @@ import { Detector, dowodOk, nipOk, peselOk, regonOk, scanMissed } from '../src/l
 import { fromDrop, saveTo, type Dir } from '../src/lib/anon/folder'
 import { Nlp } from '../src/lib/anon/nlp'
 import { makeOcr } from '../src/lib/anon/ocr'
-import { Pdf } from '../src/lib/anon/pdf-read'
+import { addOcr, Pdf, tiles } from '../src/lib/anon/pdf-read'
 import { PdfOut } from '../src/lib/anon/pdf-write'
 import { fold } from '../src/lib/anon/registry'
 import { OCR, PDFIUM } from '../src/lib/anon/versions'
@@ -193,7 +193,7 @@ describe('całe pliki', () => {
 describe('czytnik skanów, który utknął', () => {
   // cztery strony: na każdej 1 inna wysokość obrazu, po której atrapa czytnika poznaje stronę
   const scan = async (n: number) => { const o = new PdfOut(); await o.start(); for (let i = 0; i < n; i++) { const w = 300, h = 400 + i, px = new Uint8Array(w * h * 4).fill(255); px.fill(0, 0, 4000); await o.page(w, h, px, w, h, []) } return ab(o.end()) }
-  const word = (t: string, y: number) => [[...t].map((c, i) => ({ t: c, b: [100 + i * 20, y, 118 + i * 20, y + 30] as [number, number, number, number] }))]
+  const word = (t: string, y: number) => [{ conf: 95, chars: [...t].map((c, i) => ({ t: c, b: [100 + i * 20, y, 118 + i * 20, y + 30] as [number, number, number, number] })) }]
   const page = (h: number) => Math.round((h * 72) / 300) - 400 // przy 300 dpi
   const never = (signal?: AbortSignal) => new Promise<never>((_, bad) => signal?.addEventListener('abort', () => bad(new Error('Przerwano'))))
   it('trudna strona jest zasłonięta w całości, a reszta pliku i następne pliki idą dalej', async () => {
@@ -204,19 +204,21 @@ describe('czytnik skanów, który utknął', () => {
     expect(d.warnings.join()).toMatch(/Nie przeczytano stron: 3\./)
     expect([0, 1, 2, 3].map((i) => b.boxes('d1', i).masks.length)).toEqual([0, 0, 1, 0])
     const r = await b.export({ noImages: false, txt: true })
-    // atrapa zawsze „widzi” to samo, więc kontrola po zaczernieniu słusznie odrzuca plik
-    expect(r.state.docs[0].out!.status).toBe('BŁĄD')
+    // atrapa zawsze „widzi” to samo, nawet po zaczernieniu: strony są zasłonięte w całości i wskazane do obejrzenia, ale plik jest
+    expect(r.state.docs[0].out).toMatchObject({ status: 'SPRAWDŹ', name: 'skan.pdf' })
+    expect(r.state.docs[0].todo.map((x) => x.page)).toEqual([0, 1, 2, 3])
+    expect(r.files.filter((f) => f.name.startsWith('skan')).map((f) => text(f.data)).join()).not.toMatch(/Kowalski/)
     expect(r.state.docs[1].out!.name).toBe('b.txt')
   })
   it('kontrola po zaczernieniu, która utknęła, zasłania stronę zamiast zatrzymać zapis', async () => {
     const seen = new Set<number>()
     const b = await batch({ 'skan.pdf': await scan(2) }, { ocr: async (_, __, h) => { if (seen.has(h)) throw new Error('Czytnik skanów nie odpowiada'); seen.add(h); return [word('Kowalski', 200), word('Beton', 400)] } })
     const r = await b.export({ noImages: false, txt: true }), o = r.state.docs[0].out!
-    expect(o.name).toBe('skan.pdf'); expect(o.issues.join()).toMatch(/nie udało się sprawdzić po zaczernieniu/)
+    expect(o.name).toBe('skan.pdf'); expect(r.state.docs[0].todo.map((x) => x.why).join()).toMatch(/nie udało się jej sprawdzić po zasłonięciu/)
     expect(r.files.map((f) => text(f.data)).join()).not.toMatch(/Kowalski|Beton/)
   })
   it('„nie czekaj” zostawia przeczytane strony, „zakończ” zostawia gotowe pliki', async () => {
-    const pdf = await scan(3), ocr: Env['ocr'] = (_, __, h, signal) => (page(h) === 1 ? never(signal) : Promise.resolve([word('Beton', 200)]))
+    const pdf = await scan(3), ocr: Env['ocr'] = (_, __, h, ___, signal) => (page(h) === 1 ? never(signal) : Promise.resolve([word('Beton', 200)]))
     const b = new Batch({ ...env, ocr, ocrJobs: 3 }), p = b.add([{ rel: 'a.pdf', data: pdf }, { rel: 'b.txt', data: utf('Beton C30/37') }])
     setTimeout(() => b.interrupt(false), 300)
     let s = await p
@@ -230,9 +232,37 @@ describe('czytnik skanów, który utknął', () => {
   it('prawdziwy czytnik: po przekroczeniu czasu zgłasza błąd, a następna strona się czyta', async () => {
     let ms = 1
     const ocr = makeOcr({ langPath: 'node_modules/@tesseract.js-data/pol/4.0.0_best_int' }, 1, () => ms), px = new Uint8Array(1200 * 1200).fill(255)
-    await expect(ocr(px, 1200, 1200)).rejects.toThrow(/nie odpowiada/)
+    await expect(ocr(px, 1200, 1200, 'strona')).rejects.toThrow(/nie odpowiada/)
     ms = 60000
-    await expect(ocr(px, 1200, 1200)).resolves.toEqual([])
+    await expect(ocr(px, 1200, 1200, 'strona')).resolves.toEqual([])
+  })
+})
+
+describe('PDF: zasłony na wielu stronach i arkusze większe niż A4', () => {
+  const blank = async (sizes: [number, number][]) => { const o = new PdfOut(); await o.start(); for (const [w, h] of sizes) await o.page(w, h, new Uint8Array(40 * 40 * 4).fill(255), 40, 40, []); return ab(o.end()) }
+  it('zasłonę da się powtórzyć na stronach tego samego rozmiaru i zdjąć jednym ruchem', async () => {
+    const b = await batch({ 'a.pdf': await blank([[595, 842], [595, 842], [842, 595], [595, 842]]) }), m = () => [0, 1, 2, 3].map((i) => b.boxes('d1', i).masks.length)
+    expect(b.state().docs[0].todo).toHaveLength(4) // strony bez tekstu są wskazane do obejrzenia
+    b.addMask('d1', 1, [20, 20, 120, 60]); b.repeatMask('d1', 1, 0); b.repeatMask('d1', 1, 0)
+    expect(m()).toEqual([1, 1, 0, 1]); expect(b.boxes('d1', 3).masks[0].n).toBe(3)
+    b.dropMask('d1', 3, 0); expect(m()).toEqual([1, 1, 0, 0])
+    b.dropMask('d1', 0, 0, true); expect(m()).toEqual([0, 0, 0, 0])
+  })
+  it('kawałki dużego arkusza pokrywają go w całości, a A4 jest jednym kawałkiem', () => {
+    expect(tiles(595, 842)).toHaveLength(1)
+    for (const [w, h] of [[2384, 1684], [1684, 2384], [3370, 2384], [1191, 842], [842, 1191], [6000, 842]]) {
+      const t = tiles(w, h).filter((x) => !x.turn)
+      for (let x = 1; x < w; x += 37) for (let y = 1; y < h; y += 37) if (!t.some(({ box: b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])) throw new Error(`dziura ${w}x${h} w ${x},${y}`)
+      expect(Math.max(...t.map(({ box: b, dpi }) => ((b[2] - b[0]) * (b[3] - b[1]) * dpi * dpi) / 72 / 72))).toBeLessThan(60e6)
+    }
+  })
+  it('napis pionowy trafia na swoje miejsce na stronie', async () => {
+    // atrapa czyta tylko kawałki obrócone: jeden wyraz w lewym górnym rogu obróconego obrazu, czyli przy lewej krawędzi, na dole arkusza
+    const p = await addOcr({ w: 1191, h: 842, text: '', boxes: [], bad: 0 }, (box, dpi) => { const k = dpi / 72, w = Math.round((box[2] - box[0]) * k), h = Math.round((box[3] - box[1]) * k); return { px: new Uint8Array(w * h), w, h, k, x: box[0], y: box[1] } },
+      async (_, w, h, mode) => (mode === 'rozrzucone' && w > h * 5 ? [[{ conf: 90, chars: [...'Nowak'].map((t) => ({ t, b: [100, 50, 400, 100] as [number, number, number, number] })) }]] : []))
+    expect(p.text.trim()).toBe('Nowak')
+    const b = p.boxes[0]!, k = 250 / 72
+    expect(b.map(Math.round)).toEqual([50 / k, 842 - 400 / k, 100 / k, 842 - 100 / k].map(Math.round))
   })
 })
 

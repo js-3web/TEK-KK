@@ -1,12 +1,11 @@
 // Anonimizator: przygotowanie dokumentów, zanim trafią do aplikacji i do Claude.
 // Całość działa na komputerze użytkownika. Kod obliczeń jest w src/lib/anon.
-import { AlertTriangle, Bot, Check, ChevronLeft, ChevronRight, Download, Eraser, EyeOff, FileText, FolderDown, FolderOpen, KeyRound, MoreHorizontal, Play, Plus, RotateCcw, ShieldCheck, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import type { Chunk, DocView, EntryView, PageBox } from '../lib/anon/batch'
+import { AlertTriangle, Bot, Check, ChevronLeft, ChevronRight, Download, EyeOff, FileText, FolderDown, FolderOpen, KeyRound, MoreHorizontal, Play, Plus, RotateCcw, ShieldCheck } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { Chunk, DocView, EntryView } from '../lib/anon/batch'
 import { anon, getLists, saveLists, useAnon, type Pick } from '../lib/anon/client'
 import { CATEGORIES, type Cat } from '../lib/anon/detect'
 import { canFolder, fromDrop, fromInput, saveAs } from '../lib/anon/folder'
-import type { Box } from '../lib/anon/pdf-read'
 import type { Preset } from '../lib/anon/presets'
 import { today } from '../lib/dates'
 import { fmtSize } from '../lib/files'
@@ -14,6 +13,7 @@ import { useLevel, useMe } from '../lib/session'
 import { AiJobForm } from '../ui/aijob'
 import { Area, Badge, Chips, Chk, confirmAsk, Drop, Empty, F, FileBtn, FormModal, hits, plural, Sel, toast, Txt } from '../ui/ui'
 import { DxfView } from './anon-dxf'
+import { PdfView } from './anon-pdf'
 import { AddDocs } from './documents'
 
 const PRESETS: Record<Preset, string> = { analiza: 'Do analizy przez Claude: ukryj wszystko', ewidencja: 'Umowa lub faktura do ewidencji: zostaw firmy, NIP, numery, kwoty i daty' }
@@ -112,7 +112,7 @@ function Dictionaries({ onClose }: { onClose: () => void }) {
 // ---------- przegląd ----------
 type Filter = 'wszystkie' | 'ukryte' | 'widoczne' | 'niepewne'
 function Review() {
-  const s = useAnon(), st = s.state!, [sel, setSel] = useState(st.docs[0]?.id), [save, setSave] = useState(false), [side, setSide] = useState<'podglad' | 'lista'>('podglad')
+  const s = useAnon(), st = s.state!, [sel, setSel] = useState(s.open?.doc ?? st.docs[0]?.id), [save, setSave] = useState(false), [side, setSide] = useState<'podglad' | 'lista'>('podglad')
   const doc = st.docs.find((d) => d.id === sel) ?? st.docs[0], own = st.skipped.filter((x) => x.own), lost = st.skipped.filter((x) => !x.own), used = st.entries.filter((e) => e.count > 0)
   const on = used.filter((e) => e.on).length, unsure = used.filter((e) => e.conf < 2 && e.user === null).length
   return <>
@@ -135,7 +135,7 @@ function SaveForm({ onClose, images, unsure }: { onClose: () => void; images: bo
     <Chk v={noImages} set={setNo}>Usuń obrazy: podpisy, pieczątki, logo, zdjęcia{images ? '' : ' (w tych plikach ich nie widać)'}</Chk>
     <Chk v={txt} set={setTxt}>Dołącz także sam tekst (.txt), najwygodniejszy do wklejenia w rozmowę</Chk>
     <SaveTo />
-    <p className="small muted">Po zapisie program otworzy każdą kopię jeszcze raz i sprawdzi, czy nic nie zostało. Plik, który nie przejdzie kontroli, nie zostanie oddany.</p></div></FormModal>
+    <p className="small muted">Po zapisie program otworzy każdą kopię jeszcze raz i sprawdzi, czy nic nie zostało. Jeśli coś znajdzie, sam to zasłoni i wskaże stronę do obejrzenia.</p></div></FormModal>
 }
 
 function Found({ entries, catOn }: { entries: EntryView[]; catOn: Record<Cat, boolean> }) {
@@ -170,8 +170,9 @@ function ManualForm({ value, onClose }: { value: string; onClose: () => void }) 
 
 // ---------- podgląd dokumentu ----------
 function Preview({ doc, docs, pick, entries }: { doc: DocView; docs: DocView[]; pick: (id: string) => void; entries: EntryView[] }) {
-  const pdf = doc.pages > 0, cad = doc.spaces ?? [], [space, setSpace] = useState(0), [seg, setSeg] = useState(0), [look, setLook] = useState<'zaznaczenia' | 'wynik'>('zaznaczenia'), [mode, setMode] = useState<'strona' | 'tekst'>('strona'), [picked, setPicked] = useState(''), [form, setForm] = useState<string | null>(null), box = useRef<HTMLDivElement>(null)
-  const page = doc.segments[seg]?.page, byKey = useMemo(() => new Map(entries.map((e) => [e.key, e])), [entries])
+  const s = useAnon(), pdf = doc.pages > 0, cad = doc.spaces ?? [], [space, setSpace] = useState(0), [page, setPage] = useState(s.open?.doc === doc.id ? s.open.page : 0), [jump, setJump] = useState(0), [look, setLook] = useState<'zaznaczenia' | 'wynik'>('zaznaczenia'), [mode, setMode] = useState<'strona' | 'tekst'>('strona'), [picked, setPicked] = useState(''), [form, setForm] = useState<string | null>(null), box = useRef<HTMLDivElement>(null)
+  const go = (p: number) => { setPage(Math.min(doc.pages - 1, Math.max(0, p))); setJump((j) => j + 1) }
+  const byKey = useMemo(() => new Map(entries.map((e) => [e.key, e])), [entries])
   useEffect(() => { // zaznaczony myszą tekst można od razu ukryć
     const f = () => { const x = getSelection(), t = x?.toString().replace(/\s+/g, ' ').trim() ?? ''; setPicked(t.length > 1 && t.length < 200 && box.current?.contains(x!.anchorNode) ? t : '') }
     document.addEventListener('selectionchange', f)
@@ -182,13 +183,14 @@ function Preview({ doc, docs, pick, entries }: { doc: DocView; docs: DocView[]; 
     <div className="cardb stack s">
       <Sel aria-label="Dokument" v={doc.id} set={pick} opts={docs.map((d) => [d.id, `${d.rel}${d.error ? ' (błąd)' : ` (${d.found})`}`] as const)} />
       {doc.error ? <div className="note crit">{doc.error}. Tego pliku nie będzie w wyniku.</div> : <div className="row wrap">
-        {pdf && <div className="row an-nav"><button className="btn ico sm" aria-label="Poprzednia strona" disabled={!seg} onClick={() => setSeg(seg - 1)}><ChevronLeft /></button><Sel aria-label="Strona" v={String(seg)} set={(v) => setSeg(+v)} opts={doc.segments.map((x, i) => [String(i), x.label + (x.ocr ? ' (skan)' : '')] as const)} /><button className="btn ico sm" aria-label="Następna strona" disabled={seg >= doc.segments.length - 1} onClick={() => setSeg(seg + 1)}><ChevronRight /></button></div>}
+        {pdf && <div className="row an-nav"><button className="btn ico sm" aria-label="Poprzednia strona" disabled={!page} onClick={() => go(page - 1)}><ChevronLeft /></button><Sel aria-label="Strona" v={String(page)} set={(v) => go(+v)} opts={doc.sizes.map((_, i) => [String(i), `Strona ${i + 1} z ${doc.pages}${doc.segments[i]?.ocr ? ' (skan)' : ''}`] as const)} /><button className="btn ico sm" aria-label="Następna strona" disabled={page >= doc.pages - 1} onClick={() => go(page + 1)}><ChevronRight /></button></div>}
         {cad.length > 1 && mode === 'strona' && <Sel aria-label="Arkusz" className="in an-space" v={String(space)} set={(v) => setSpace(+v)} opts={cad.map((x, i) => [String(i), x] as const)} />}
         {(pdf || cad.length > 0) && <Chips label="Rodzaj podglądu" v={mode} set={setMode} items={[['strona', pdf ? 'Strona' : 'Rysunek'], ['tekst', 'Tekst']]} />}
         <Chips label="Co pokazać" v={look} set={setLook} items={[['zaznaczenia', 'Znalezione'], ['wynik', 'Na gotowo']]} /></div>}
+      {doc.todo.length > 0 && <div className="note warn row wrap an-todo"><b>Do sprawdzenia:</b>{doc.todo.slice(0, 30).map((t) => <button key={t.page} className="btn sm" title={t.why} onClick={() => go(t.page)}>str. {t.page + 1}</button>)}{doc.todo.length > 30 && <span>i jeszcze {doc.todo.length - 30}</span>}</div>}
       {doc.warnings.length > 0 && !doc.error && <details className="note warn"><summary>{plural(doc.warnings.length, 'uwaga', 'uwagi', 'uwag')} do tego pliku</summary><ul>{doc.warnings.map((w) => <li key={w}>{w}</li>)}</ul></details>}
     </div>
-    <div ref={box}>{doc.error ? null : cad.length > 0 && mode === 'strona' ? <DxfView key={space} doc={doc} space={space} look={look} toggle={toggle} /> : pdf && page !== undefined && mode === 'strona' ? <PageView doc={doc} page={page} look={look} toggle={toggle} /> : <div className="an-text" onClick={(e) => { const k = (e.target as HTMLElement).dataset?.k; if (k) toggle(k) }}>{(pdf ? [seg] : doc.segments.map((_, i) => i)).map((i) => <TextSeg key={i} doc={doc} seg={i} look={look} byKey={byKey} />)}</div>}</div>
+    <div ref={box}>{doc.error ? null : cad.length > 0 && mode === 'strona' ? <DxfView key={space} doc={doc} space={space} look={look} toggle={toggle} /> : pdf && mode === 'strona' ? <PdfView doc={doc} look={look} toggle={toggle} page={page} onPage={setPage} jump={jump} /> : <div className="an-text" onClick={(e) => { const k = (e.target as HTMLElement).dataset?.k; if (k) toggle(k) }}>{(pdf ? [page, ...doc.segments.flatMap((x, i) => (x.page === undefined ? [i] : []))] : doc.segments.map((_, i) => i)).map((i) => <TextSeg key={i} doc={doc} seg={i} look={look} byKey={byKey} />)}</div>}</div>
     {picked && <div className="an-pick"><span className="clip grow">„{picked}”</span><button className="btn pri sm" onMouseDown={(e) => e.preventDefault()} onClick={() => setForm(picked)}><EyeOff />Ukryj</button></div>}
     {form !== null && <ManualForm value={form} onClose={() => { setForm(null); getSelection()?.removeAllRanges() }} />}
   </div>
@@ -198,31 +200,6 @@ function TextSeg({ doc, seg, look, byKey }: { doc: DocView; seg: number; look: s
   useEffect(() => { let live = true; anon.view(doc.id, seg).then((x) => live && setC(x), (e: Error) => toast(e.message, true)); return () => { live = false } }, [doc.id, seg, version])
   return <section><h3>{doc.segments[seg]?.label}</h3><div className="pre">{c === null ? 'Wczytuję…' : c.map((x, i): ReactNode => !x.key ? x.t : look === 'wynik' ? (x.on ? <mark key={i} data-k={x.key} className="an out" title={x.t}>{byKey.get(x.key)?.token}</mark> : x.t) : <mark key={i} data-k={x.key} className={'an ' + (x.on ? 'on' : 'off')} title={`${byKey.get(x.key)?.token ?? ''}: kliknij, żeby ${x.on ? 'zostawić' : 'ukryć'}`}>{x.t}</mark>)}</div></section>
 }
-const pct = (n: number, of: number) => `${(n / of) * 100}%`
-function PageView({ doc, page, look, toggle }: { doc: DocView; page: number; look: string; toggle: (k: string) => void }) {
-  const { version } = useAnon(), cv = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null), [data, setData] = useState<{ boxes: PageBox[]; masks: Box[] } | null>(null), [draw, setDraw] = useState(false), [r, setR] = useState<Box | null>(null), from = useRef<[number, number] | null>(null)
-  useEffect(() => { let live = true; setSize(null); anon.image(doc.id, page).then((x) => { if (!live || !cv.current) return; cv.current.width = x.w; cv.current.height = x.h; cv.current.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(x.px.buffer as ArrayBuffer, x.px.byteOffset, x.px.length), x.w, x.h), 0, 0); setSize({ w: x.pw, h: x.ph }) }, (e: Error) => toast(e.message, true)); return () => { live = false } }, [doc.id, page])
-  useEffect(() => { let live = true; anon.boxes(doc.id, page).then((x) => live && setData(x), () => {}); return () => { live = false } }, [doc.id, page, version])
-  const at = (e: PointerEvent): [number, number] => { const b = wrap.current!.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * size!.w, Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) * size!.h] }
-  const rect = (a: [number, number], b: [number, number]): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
-  const css = (b: Box) => ({ left: pct(b[0], size!.w), top: pct(b[1], size!.h), width: pct(b[2] - b[0], size!.w), height: pct(b[3] - b[1], size!.h) })
-  const done = look === 'wynik'
-  return <div className="an-pagebox">
-    <div className="row wrap an-tools"><button className={'btn sm' + (draw ? ' pri' : '')} aria-pressed={draw} onClick={() => setDraw(!draw)}><Eraser />{draw ? 'Zakończ zasłanianie' : 'Zasłoń prostokątem'}</button><span className="tiny muted grow">{draw ? 'Przeciągnij po podpisie, pieczątce albo tabliczce rysunkowej.' : 'Kliknij zaznaczenie, żeby je ukryć albo zostawić.'}</span></div>
-    <div ref={wrap} className={'an-page' + (draw ? ' draw' : '')} style={size ? { aspectRatio: `${size.w} / ${size.h}` } : { minHeight: 300 }}
-      onPointerDown={(e) => { if (!draw || !size || (e.target as HTMLElement).closest('.x')) return; e.currentTarget.setPointerCapture(e.pointerId); from.current = at(e); setR(null) }}
-      onPointerMove={(e) => { if (from.current) setR(rect(from.current, at(e))) }}
-      onPointerUp={(e) => { if (!from.current) return; const b = rect(from.current, at(e)); from.current = null; setR(null); if (b[2] - b[0] > 3 && b[3] - b[1] > 3) run(anon.addMask(doc.id, page, b)) }} onPointerCancel={() => { from.current = null; setR(null) }}>
-      <canvas ref={cv} aria-label={`Strona ${page + 1}`} />
-      {!size && <div className="an-wait muted small">Wczytuję stronę…</div>}
-      {size && data?.boxes.map((b, i) => (done && !b.on ? null : <button key={i} type="button" tabIndex={-1} title={b.token} className={'an-box ' + (done ? 'out' : b.on ? 'on' : 'off')} style={css(b.box)} onClick={() => !draw && toggle(b.key)}>{done && <span>{b.token}</span>}</button>))}
-      {size && data?.masks.map((b, i) => <div key={'m' + i} className={'an-box mask' + (!done && b[2] - b[0] >= size.w && b[3] - b[1] >= size.h ? ' whole' : '')} style={css(b)}><button type="button" className="x" aria-label="Usuń zasłonę" onClick={() => run(anon.dropMask(doc.id, page, i))}><X size={14} /></button></div>)}
-      {size && r && <div className="an-box on" style={css(r)} />}
-    </div>
-  </div>
-}
-
 // ---------- wynik ----------
 function Done({ projectId }: { projectId: string }) {
   const s = useAnon(), st = s.state!, res = s.result!, me = useMe(), lvl = useLevel(projectId), [give, setGive] = useState<'dok' | 'ai' | null>(null)
@@ -237,9 +214,10 @@ function Done({ projectId }: { projectId: string }) {
   const disk = s.disk, saved = !!disk?.done && !disk.err
   return <div className="stack">
     <div className="card pad stack">
-      <h2>{good.length ? `Gotowe: ${plural(good.length, 'plik', 'pliki', 'plików')}` : 'Żaden plik nie przeszedł kontroli'}</h2>
+      <h2>{good.length ? `Gotowe: ${plural(good.length, 'plik', 'pliki', 'plików')}` : 'Nie ma żadnej kopii'}</h2>
       <p>Wybrane pliki: {total}, zanonimizowane: {ok}{total > ok ? `, bez kopii: ${total - ok}. Powody są na liście niżej.` : '. Liczba się zgadza.'}{own.length > 0 && ` Odznaczone przed startem: ${own.length}, nie ma ich w kopiach.`}</p>
       {disk && (disk.err ? <div className="note crit">{disk.err} Wskaż inny folder albo pobierz paczkę ZIP.</div> : disk.done ? <div className="note ok row"><Check size={18} /><span className="an-name">Kopie są na dysku, w folderze <b>{disk.done.root.name} › {disk.done.name}</b>. Zapisane pliki: {disk.done.files.length}, w tym raport.</span></div> : <div className="note" role="status">Zapisuję w folderze: {disk.n} z {disk.total}</div>)}
+      {good.length > 0 && <p className="small">Kontrola obejmuje tekst. Logo, podpisy, pieczątki i zdjęcia obejrzyj sam: „Wróć do przeglądu” i widok „Na gotowo” pokazują strony tak, jak wyglądają w kopii.</p>}
       {missed.length > 0 && <div className="note warn stack s"><b>To wygląda na dane, a zostało widoczne</b>{missed.slice(0, 20).map((m) => <div className="row" key={m.value}><span className="grow clip">{CATEGORIES[m.cat]}: {m.value}</span><button className="btn sm" onClick={() => run(anon.addManual(m.value, m.cat))}>Ukryj i wróć</button></div>)}</div>}
       <div className="row wrap">
         {canFolder() && <button className={'btn' + (saved ? '' : ' pri')} disabled={!good.length || (!!disk && !disk.done && !disk.err)} onClick={() => run(other())}><FolderDown />{saved ? 'Zapisz w innym folderze' : 'Zapisz w folderze'}</button>}
@@ -250,8 +228,9 @@ function Done({ projectId }: { projectId: string }) {
         <button className="btn ghost" onClick={() => anon.back()}>Wróć do przeglądu</button></div>
       <div className="note warn"><b>Klucz zostaje u Ciebie.</b> To lista znaczników i prawdziwych danych. Program nie dokłada go do kopii ani nie wgrywa do aplikacji. Trzymaj go tam, gdzie oryginały.</div>
     </div>
-    <div className="card">{[...bad, ...good].map((d) => <div className="cardb an-res" key={d.id}><div className="row wrap"><Badge tone={d.out?.status === 'OK' ? 'ok' : d.out?.status === 'SPRAWDŹ' ? 'warn' : 'crit'}>{d.out?.status === 'OK' ? 'Sprawdzony' : d.out?.status === 'SPRAWDŹ' ? 'Przejrzyj' : 'Bez kopii'}</Badge><b className="grow an-name">{d.out?.name || d.rel}</b>{d.out?.name && <span className="tiny muted">podmian: {d.out.n}</span>}</div>
-      {d.out?.issues.map((w) => <p className="small muted" key={w}>{w}</p>)}</div>)}
+    <div className="card">{[...bad, ...good].map((d) => <div className="cardb an-res" key={d.id}><div className="row wrap"><Badge tone={d.out?.status === 'OK' ? 'ok' : d.out?.status === 'SPRAWDŹ' ? 'warn' : 'crit'}>{d.out?.status === 'OK' ? 'Tekst sprawdzony' : d.out?.status === 'SPRAWDŹ' ? 'Przejrzyj' : 'Bez kopii'}</Badge><b className="grow an-name">{d.out?.name || d.rel}</b>{d.out?.name && <span className="tiny muted">podmian: {d.out.n}</span>}</div>
+      {d.out?.issues.map((w) => <p className="small muted" key={w}>{w}</p>)}
+      {d.out?.name && d.todo.length > 0 && <div className="small stack s an-fix"><b>Obejrzyj te strony. Możesz je poprawić ręcznie, bez ponownej analizy:</b>{d.todo.slice(0, 12).map((t) => <div className="row" key={t.page}><button className="btn sm nowrap" onClick={() => anon.back(d.id, t.page)}>Pokaż str. {t.page + 1}</button><span className="muted">{t.why}</span></div>)}{d.todo.length > 12 && <span className="muted">oraz {plural(d.todo.length - 12, 'strona', 'strony', 'stron')}, pełna lista jest w przeglądzie</span>}</div>}</div>)}
       {lost.map((x) => <div className="cardb an-res" key={x.rel}><div className="row wrap"><Badge tone="crit">Bez kopii</Badge><b className="grow an-name">{x.rel}</b></div><p className="small muted">{x.why}</p></div>)}
       {own.length > 0 && <div className="cardb an-res"><div className="row wrap"><Badge>Odznaczone</Badge><b className="grow">{plural(own.length, 'plik', 'pliki', 'plików')} bez anonimizacji</b></div><p className="small muted">Nie ma ich w gotowych kopiach. Oryginały zawierają prawdziwe dane, więc zanim je komuś przekażesz, upewnij się, że naprawdę możesz.</p><ul className="small an-own">{own.map((x) => <li key={x.rel}>{x.rel.replaceAll('/', ' › ')}</li>)}</ul></div>}</div>
     {give === 'dok' && <AddDocs projectId={projectId} init={files} onClose={() => setGive(null)} />}
