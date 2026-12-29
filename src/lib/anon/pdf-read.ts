@@ -4,10 +4,10 @@
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
 
 export type Box = [number, number, number, number] // x0, y0, x1, y1 w punktach, od lewego górnego rogu widocznej strony
-export interface PageText { w: number; h: number; text: string; boxes: (Box | null)[]; ocr: boolean }
+export interface PageText { w: number; h: number; text: string; boxes: (Box | null)[]; ocr: boolean; px?: number }
 export interface OcrChar { t: string; b: Box }
 /** Czyta tekst z obrazu w odcieniach szarości. Wynik: wiersze, w nich wyrazy, w nich znaki (w pikselach). */
-export type Ocr = (gray: Uint8Array, w: number, h: number) => Promise<OcrChar[][][]>
+export type Ocr = (gray: Uint8Array, w: number, h: number, signal?: AbortSignal) => Promise<OcrChar[][][]>
 export interface PageInfo { images: Box[]; imageArea: number; paths: number }
 
 const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
@@ -168,10 +168,10 @@ export function needsOcr(t: PageText & { bad: number }, f: PageInfo): boolean {
 }
 
 /** Dokłada do strony tekst przeczytany z obrazu (poza miejscami, gdzie PDF ma już własny tekst). */
-export async function addOcr(t: PageText & { bad: number }, img: { px: Uint8Array; w: number; h: number; k: number }, ocr: Ocr): Promise<PageText> {
+export async function addOcr(t: PageText & { bad: number }, img: { px: Uint8Array; w: number; h: number; k: number }, ocr: Ocr, signal?: AbortSignal): Promise<PageText> {
   const base = garbled(t.text, t.bad) ? { text: '', boxes: [] as (Box | null)[] } : t
   const own = base.boxes.filter((b): b is Box => !!b), chars: string[] = base.text ? [...base.text.split(''), '\n'] : [], boxes = base.text ? [...base.boxes, null] : []
-  for (const line of await ocr(img.px, img.w, img.h)) {
+  for (const line of await ocr(img.px, img.w, img.h, signal)) {
     let prev: Box | null = null
     for (const word of line) {
       if (!word.length) continue

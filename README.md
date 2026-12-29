@@ -49,7 +49,7 @@ Kolejność pracy: wybierz pliki, przejrzyj znalezione dane, zasłoń prostokąt
 | `detect.ts` | reguły: PESEL, NIP i REGON z sumą kontrolną, konta, kwoty, numery umów, adresy, uprawnienia |
 | `nlp.ts` | model języka polskiego: rozpoznaje osoby, firmy i miejscowości z sensu zdania |
 | `registry.ts` | pilnuje, żeby „Kowalski” i „Kowalskiemu” dostali ten sam znacznik, np. `[OSOBA_1]` |
-| `pdf-read.ts`, `ocr.ts`, `word.ts`, `mail.ts` | odczyt plików, także skanów |
+| `pdf-read.ts`, `ocr.ts`, `word.ts`, `mail.ts` | odczyt plików, także skanów. Czytnik skanów ma limit czasu na stronę: strona, której nie odczyta, jest w całości zasłaniana, a reszta idzie dalej |
 | `pdf-write.ts` | nowy PDF: strona jest obrazem z czarnymi polami, więc pod czernią nie ma już tekstu |
 | `batch.ts` | cała paczka oraz kontrola: czyta gotowy plik jeszcze raz i nie odda go, jeśli coś zostało |
 
