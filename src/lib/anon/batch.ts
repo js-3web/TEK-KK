@@ -241,7 +241,7 @@ export class Batch {
   /** Nazwa pliku po podmianie. Podkreślenie w nazwie działa jak spacja („Jan_Kowalski.pdf”). */
   private rename(n: string): string {
     // numer umowy 12/BUD/2026 w nazwie pliku bywa zapisany z kreską, bo ukośnika system nie dopuszcza
-    for (const e of this.reg.entries.values()) if (e.on && e.value.includes('/') && e.value.length > 4) n = n.replace(new RegExp(`(?<![\\p{L}\\p{N}])${e.value.split('/').map((x) => x.replace(/[^\p{L}\p{N} ]/gu, '\\$&')).join('[-_. ]')}(?![\\p{L}\\p{N}])`, 'giu'), this.reg.token(e))
+    for (const e of this.reg.entries.values()) if (e.on && e.value.includes('/') && e.value.length > 4) n = n.replace(new RegExp(`(?<![\\p{L}\\p{N}])${e.value.split('/').map((x) => x.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('[-_. ]')}(?![\\p{L}\\p{N}])`, 'giu'), this.reg.token(e))
     const sp = this.reg.spans(n.replace(/_/g, ' '), true, true)
     let out = '', last = 0
     for (const [a, b, e] of sp) { out += n.slice(last, a) + this.reg.token(e); last = b }
