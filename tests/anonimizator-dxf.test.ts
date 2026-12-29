@@ -55,6 +55,11 @@ describe('Anonimizator: rysunek DXF', () => {
     const { dxf } = await zapisz(plik(p(0, 'INSERT', 5, 'B3', 100, 'AcDbEntity', 8, '0', 100, 'AcDbBlockReference', 66, 1, 2, 'TABELKA', 10, '0.0', 20, '0.0') + at('PROJEKTANT', 'MGR INŻ. X. BRZĘCZYK', 'B4') + at('INWESTOR', 'MAGNOLIA PARK', 'B5') + at('SKALA', '1:50', 'B6') + p(0, 'SEQEND', 5, 'B7', 8, '0')))
     expect(dxf).not.toMatch(/BRZĘCZYK|MAGNOLIA/); expect(dxf).toContain('1:50'); expect(dxf).toContain('\r\nPROJEKTANT\r\n')
   })
+  it('tabliczka pisana bez polskich liter', async () => {
+    const { dxf } = await zapisz(plik(['PROJEKTANT: MGR INZ. JAN KOWALSKI', 'SPRAWDZIL: MGR INZ. ANNA NOWAK', 'OPRACOWAL: INZ. P. ZIELINSKI', 'RYSOWAL: T. WOJCIK', 'SCIANA OPOROWA, PLYTA GR. 20 CM'].map((t, i) => text('0', t, 0, 100 - 6 * i, i + 1)).join('')))
+    expect(dxf).not.toMatch(/KOWALSKI|NOWAK|ZIELINSKI|WOJCIK/)
+    for (const s of ['SPRAWDZIL: MGR INZ. [', 'RYSOWAL: [', 'SCIANA OPOROWA, PLYTA GR. 20 CM']) expect(dxf).toContain(s)
+  })
   it('miejsca, których na rysunku nie widać', async () => {
     const hex = [...'Jan Kowalski'].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0') + '00').join('').toUpperCase()
     const { dxf, doc } = await zapisz(plik(

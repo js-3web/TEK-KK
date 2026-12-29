@@ -108,7 +108,7 @@ export class Batch {
   }
   /** Atrybut tabliczki nazwany „PROJEKTANT” albo „INWESTOR” mówi, co w nim jest, nawet gdy model tego nie rozpozna. */
   private role({ value, cat }: Role): Finding | null {
-    const v = value.replace(/^(?:(?:mgr|inż|dr|hab|arch|tech)\.?\s*)+/iu, '').trim(), words = v.split(/\s+/)
+    const v = value.replace(/^(?:(?:mgr|in[żz]|dr|hab|arch|tech)\.?\s*)+/iu, '').trim(), words = v.split(/\s+/)
     if (!/\p{L}{3}/u.test(v) && cat !== 'UPRAWNIENIA') return null
     if (cat === 'UPRAWNIENIA') return /\d{2}/.test(v) ? { value: v, cat, src: 'podpowiedz', conf: 3 } : null
     if (words.every((w) => STOP_CAP.has(upFirst(w.toLowerCase())) || this.det.isTradeTerm(w)) || this.det.isNever(v)) return null

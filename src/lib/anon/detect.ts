@@ -48,7 +48,7 @@ const NB = `(?<![${L}@.\\/\\-])`, NA = `(?![${L}@\\-])` // to nie jest kawałek 
 /** Litery w dowolnej wielkości, ale tylko w tym fragmencie wzorca. */
 const ci = (p: string) => p.replace(/\\.|\p{Ll}/gu, (m) => (m.length > 1 ? m : `[${m}${m.toUpperCase()}]`))
 const rx = (p: string, f = '') => new RegExp(p, 'gud' + f)
-const DEG = '(?:mgr|inż\\.|dr|hab\\.|arch\\.)'
+const DEG = '(?:mgr|in[żz]\\.|dr|hab\\.|arch\\.)'
 
 const RULES: [Cat, RegExp, number][] = [
   ['EMAIL', rx(`[${L}.+\\-]+@[${L}\\-]+(?:\\.[${L}\\-]+)+`), 0],
@@ -83,14 +83,14 @@ const DRAWING_NO = /(?<![\p{L}])(?:rys(?:un\p{L}*)?|ark(?:usz\p{L}*)?|poz(?:ycj\
 const PHONE_KW = /(tel|telefon|kom|tel\.\s*kom|fax|faks|mobile|phone)\.?\s*:?\s*$/iu
 const ADDRESS = rx(`(?<![${L}.])(?:ul\\.|ulica|ulicy|al\\.|aleja|alei|os\\.|osiedle|osiedlu|pl\\.|plac|placu)\\s+((?:\\d+\\s+)?[${UP}0-9][${L}.\\-]*(?:\\s+[${UP}IVX][${L}.\\-]*){0,3}(?:\\s+\\d+[A-Za-z]?(?:\\s*\\/\\s*\\d+[A-Za-z]?)?(?:\\s*(?:m\\.|lok\\.)\\s*\\d+)?)?)`)
 const POSTAL_CITY = rx(`${B}\\d{2}-\\d{3}\\s+(${CAP}(?:[ \\-]${CAP}){0,2})`)
-const TITLE_PERSON = rx(`${B}(?:Pan|Pani|Pana|Panu|Panem|Panią|Panowie|Państwo|mgr|inż\\.|dr|prof\\.|adw\\.|adwokat|r\\.\\s?pr\\.|radca prawny|notariusz|architekt|arch\\.|tech\\.)\\s+(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){0,2})`)
-const ROLE_PERSON = rx(`(?:Projektant|Projektował|Sprawdzający|Sprawdził|Sporządził|Opracował|Opracowała|Autor|Inwestor|Kierownik budowy|Kierownik robót|Inspektor nadzoru|Pełnomocnik|Zleceniodawca|Zleceniobiorca|Właściciel|Wnioskodawca|Asystent projektanta|Asystent|Rzeczoznawca|Projektowała|Sprawdziła|Rysował|Rysowała|Kreślił|Kreśliła|Weryfikował|Weryfikowała|Zatwierdził|Zatwierdziła|Podpis|Imię i nazwisko|Sprawę prowadzi|Sprawę prowadząc[ya]|Sporządziła|Podpisał|Podpisała|Z upoważnienia|z up\\.|Z up\\.|Otrzymuje|Otrzymują|Do wiadomości|Strona postępowania)\\s*:?\\s*(?:\\d+[.)]\\s*)?(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})`)
+const TITLE_PERSON = rx(`${B}(?:Pan|Pani|Pana|Panu|Panem|Panią|Panowie|Państwo|mgr|in[żz]\\.|dr|prof\\.|adw\\.|adwokat|r\\.\\s?pr\\.|radca prawny|notariusz|architekt|arch\\.|tech\\.)\\s+(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){0,2})`)
+const ROLE_PERSON = rx(`(?:Projektant|Projektowa[łl]|Sprawdzaj[ąa]cy|Sprawdzi[łl]|Sporz[ąa]dzi[łl]|Opracowa[łl]|Opracowa[łl]a|Autor|Inwestor|Kierownik budowy|Kierownik robót|Inspektor nadzoru|Pe[łl]nomocnik|Zleceniodawca|Zleceniobiorca|W[łl]a[śs]ciciel|Wnioskodawca|Asystent projektanta|Asystent|Rzeczoznawca|Projektowa[łl]a|Sprawdzi[łl]a|Rysowa[łl]|Rysowa[łl]a|Kre[śs]li[łl]|Kre[śs]li[łl]a|Weryfikowa[łl]|Weryfikowa[łl]a|Zatwierdzi[łl]|Zatwierdzi[łl]a|Podpis|Imi[ęe] i nazwisko|Spraw[ęe] prowadzi|Spraw[ęe] prowadz[ąa]c[ya]|Sporz[ąa]dzi[łl]a|Podpisa[łl]|Podpisa[łl]a|Z upowa[żz]nienia|z up\\.|Z up\\.|Otrzymuje|Otrzymuj[ąa]|Do wiadomo[śs]ci|Strona post[ęe]powania)\\s*:?\\s*(?:\\d+[.)]\\s*)?(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})`)
 const ROLES = ROLE_PERSON.source.slice(0, ROLE_PERSON.source.indexOf('\\s*:?'))
 const INI = `(?:[${UP}]\\.[ \\t]?){1,2}[${UP}][${LO}${UP}]{2,}(?:-[${UP}][${LO}${UP}]{2,})?` // „J. Kowalski”, „J.KOWALSKI”
 const NAMED_INITIAL = rx(`(?:${ROLES}\\s*:?\\s*(?:\\d+[.)]\\s*)?|${B}(?:Pan|Pani|Pana|Panu|Panem|Panią)\\s+|${B}${DEG}\\s*)(?:${DEG}\\s*)*(${INI})`)
 const RESIDENT = rx(`${B}(?:zam\\.|zamieszkał[aye]?|zamieszkali|z siedzibą)\\s+(?:w|we)\\s+(${CAP}(?:[ \\-]${CAP}){0,2})`)
 const SIGN_KW = rx(`z\\s+up\\.|z\\s+upoważnienia|up\\.\\s|podpisano|podpis[${L}]*|z\\s+poważaniem|pozdrawiam|starost[${L}]*|wójt[${L}]*|burmistrz[${L}]*|prezydent[${L}]*|naczelnik[${L}]*|kierownik[${L}]*|dyrektor[${L}]*|inspektor[${L}]*|zastępca|sekretarz[${L}]*|główny specjalista|specjalista|podinspektor|referent|\\/-\\/|\\/podpis|sprawę prowadzi[${L}]*`, 'i')
-const SIGN_NAME = rx(`^[ \\t/\\-–—(>]*(?:(?:mgr|inż\\.?|dr|hab\\.|arch\\.|prof\\.)\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})[ \\t/)\\-–—.\\r]*$`, 'm')
+const SIGN_NAME = rx(`^[ \\t/\\-–—(>]*(?:(?:mgr|in[żz]\\.?|dr|hab\\.|arch\\.|prof\\.)\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})[ \\t/)\\-–—.\\r]*$`, 'm')
 const INITIAL_SIGN = rx(`^[ \\t>]*(?:${DEG}\\s*)*(${INI})[ \\t.\\r]*$`, 'm')
 /** Ścieżka z komputera albo serwera zdradza nazwy folderów: klientów, projektów, użytkownika. */
 export const PATH = /(?<![\p{L}\p{N}])(?:[A-Za-z]:|\\\\[^\\/\s:*?"<>|]+)[\\/](?:[^\\/:*?"<>|\r\n]+[\\/])*(?:[^\\/:*?"<>|\r\n]*?\.[A-Za-z\d]{2,5}(?![\p{L}\p{N}])|[^\\/:*?"<>|\s]*)/gu
@@ -144,8 +144,8 @@ function likeTrade(w: string): boolean {
 // ---------- TEKST PISANY WIELKIMI LITERAMI ----------
 // Tabliczki rysunkowe pisze się wersalikami, a wzorce i model rozpoznają nazwisko po wielkiej literze NA POCZĄTKU wyrazu.
 // Dlatego szukamy w kopii „MGR INŻ. JAN KOWALSKI” -> „mgr inż. Jan Kowalski”. Długość się nie zmienia, więc wartość bierzemy z oryginału.
-const SMALL = new Set('w we z ze i lub oraz do na dla od po pod przy nad nr ul al os pl dz ark obr gm pow woj m st lok mgr inż arch hab dr upr spr rys tel kom fax faks e-mail mail sp o j k budowy robót nadzoru projektanta nazwisko prowadzi obręb działka działki działek numer ewidencyjny ewid produkcyjny magazynowy usługowy biurowy przemysłowy mieszkalny socjalny jednorodzinny wielorodzinny gospodarczy techniczny'.split(' '))
-const ROLE_UP = /^(?:Projekt(?:ant|ował)|Sprawdz|Opracował|Rysował|Kreślił|Weryfikował|Zatwierdził|Sporządził|Autor|Inwestor|Kierownik|Inspektor|Pełnomocnik|Asystent|Rzeczoznawca|Podpis|Zamawiając|Wykonawc|Właściciel|Wnioskodawca|Zlecenio)/
+const SMALL = new Set('w we z ze i lub oraz do na dla od po pod przy nad nr ul al os pl dz ark obr gm pow woj m st lok mgr inż inz arch hab dr upr spr rys tel kom fax faks e-mail mail sp o j k budowy robót nadzoru projektanta nazwisko prowadzi obręb działka działki działek numer ewidencyjny ewid produkcyjny magazynowy usługowy biurowy przemysłowy mieszkalny socjalny jednorodzinny wielorodzinny gospodarczy techniczny'.split(' '))
+const ROLE_UP = /^(?:Projekt(?:ant|owa[łl])|Sprawdz|Opracowa[łl]|Rysowa[łl]|Kre[śs]li[łl]|Weryfikowa[łl]|Zatwierdzi[łl]|Sporz[ąa]dzi[łl]|Autor|Inwestor|Kierownik|Inspektor|Pe[łl]nomocnik|Asystent|Rzeczoznawca|Podpis|Zamawiaj[ąa]c|Wykonawc|W[łl]a[śs]ciciel|Wnioskodawca|Zlecenio)/
 const LETTERS = new RegExp(`(?<![\\p{L}\\p{N}/])\\p{Lu}+(?:-\\p{Lu}{2,})*(?![\\p{L}\\p{N}/]|-\\d)`, 'gu')
 export function decaps(text: string, lemma: (w: string) => string = (w) => w): string {
   return text.split('\n').map((line) => {
@@ -156,11 +156,11 @@ export function decaps(text: string, lemma: (w: string) => string = (w) => w): s
     let out = '', last = 0
     ws.forEach((m, k) => {
       const w = m[0], l = w.toLowerCase(), t = titled(w), gap = line.slice(last, m.index)
-      const person = name(k) || name(k - 1) || name(k + 1) || /(?:^|[^\p{L}])(?:mgr|inż\.?|arch\.|dr|\p{Lu}\.)\s*$/u.test(out + gap)
+      const person = name(k) || name(k - 1) || name(k + 1) || /(?:^|[^\p{L}])(?:mgr|in[żz]\.?|arch\.|dr|\p{Lu}\.)\s*$/u.test(out + gap)
       const trade = isTrade(l) || isTrade(lemma(l).toLowerCase()) || likeTrade(l)
       const v = l.length !== w.length ? w
         : ROLE_UP.test(t) ? t
-        : mixed ? (/^(?:mgr|inż|arch|dr|upr|ul|budowy|robót|nadzoru|projektanta)$/.test(l) ? l : w)
+        : mixed ? (/^(?:mgr|in[żz]|arch|dr|upr|ul|budowy|robót|nadzoru|projektanta)$/.test(l) ? l : w)
         : SMALL.has(l) || (l.length > 4 && SMALL.has(lemma(l).toLowerCase())) ? (l.length === 1 && /^\.\s?\p{Lu}{3,}/u.test(line.slice(m.index + 1)) ? w : l) // „J. KOWALSKI” to inicjał, „SP. J.” nie
         : name(k) ? t
         : (w.length < 4 && !person) || isPlanSymbol(w) ? w
