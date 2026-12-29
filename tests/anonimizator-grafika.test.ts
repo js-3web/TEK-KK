@@ -10,6 +10,7 @@ import { Batch, type Env } from '../src/lib/anon/batch'
 import { Detector } from '../src/lib/anon/detect'
 import { Nlp } from '../src/lib/anon/nlp'
 import { Pdf, peek } from '../src/lib/anon/pdf-read'
+import { PdfOut } from '../src/lib/anon/pdf-write'
 import { Registry } from '../src/lib/anon/registry'
 
 const ab = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.length) as ArrayBuffer
@@ -26,6 +27,18 @@ const squiggle = (x: number, y: number, w: number, color = '#1a2f8a') => ({ abso
 const triangle = (x: number, y: number) => ({ absolutePosition: { x, y }, canvas: [{ type: 'polyline', closePath: true, color: '#d8500f', points: [{ x: 0, y: 34 }, { x: 20, y: 0 }, { x: 40, y: 34 }] }] })
 const at = (x: number, y: number, text: string, more = {}) => ({ absolutePosition: { x, y }, text, fontSize: 10, ...more })
 
+/** Robi z PDF „skan”: ta sama strona jako sam obraz. */
+const flat = async (data: ArrayBuffer) => { const p = new Pdf(await env.pdfium(), data), g = p.render(0, 200), { w, h } = p.text(0), out = new PdfOut(); p.close(); await out.start(); await out.page(w, h, g.px, g.w, g.h, []); return ab(out.end()) }
+describe('podpis na skanie', () => {
+  it('zostaje rozpoznany, nawet gdy czytnik wziął go za niepewny wyraz', async () => {
+    const data = await pdf({ content: [at(60, 300, 'Projektant: mgr inż. Anna Dudek'), squiggle(260, 292, 70, '#111')] })
+    // udawany czytnik: pięć pewnych wyrazów i jeden niepewny, dwa razy wyższy, dokładnie w miejscu podpisu
+    const word = (t: string, conf: number, x: number, y: number, w: number, h: number) => ({ conf, chars: [...t].map((c) => ({ t: c, b: [x, y, x + w, y + h].map((v) => (v * 300) / 72) as [number, number, number, number] })) })
+    const eye = async () => [[...['Projektant:', 'mgr', 'inż.', 'Anna', 'Dudek'].map((t, i) => word(t, 95, 60 + i * 32, 300, 30, 11)), word('AWW', 20, 258.3, 290.1, 76, 28)]]
+    const b = new Batch({ ...env, ocr: eye }); await b.add([{ rel: 'skan.pdf', data: await flat(data) }])
+    expect(b.boxes('d1', 0).marks.some(({ box: q, on }) => on && q[0] < 280 && q[2] > 310)).toBe(true)
+  })
+})
 describe('zasłanianie logo, podpisów i pieczątek w PDF', () => {
   let data: ArrayBuffer, b: Batch
   const marks = (page: number) => b.boxes('d1', page).marks

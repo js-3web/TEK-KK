@@ -9,3 +9,8 @@ const HINT: Record<string, string> = {
 }
 /** Dlaczego programu nie da się użyć do tego pliku. */
 export const why = (n: string) => HINT[extOf(n)] ?? 'nieobsługiwany format'
+
+/** Ile wątków naraz. Jeden rdzeń zostaje dla reszty komputera, a każdy wątek zajmuje pamięć, więc na słabszym komputerze jest ich mniej. */
+export function threads(cores = navigator.hardwareConcurrency || 2, gb = (navigator as { deviceMemory?: number }).deviceMemory ?? 4) {
+  return Math.max(1, Math.min(gb >= 16 ? 8 : gb >= 8 ? 5 : 3, cores - 1))
+}

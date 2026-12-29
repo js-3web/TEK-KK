@@ -223,10 +223,10 @@ describe('czytnik skanów, który utknął', () => {
     setTimeout(() => b.interrupt(false), 300)
     let s = await p
     expect(s.docs.map((d) => [d.rel, d.error, d.masks])).toEqual([['a.pdf', '', 1], ['b.txt', '', 0]])
-    const c = new Batch({ ...env, ocr, ocrJobs: 3 }), q = c.add([{ rel: 'b.txt', data: utf('Beton C30/37') }, { rel: 'a.pdf', data: pdf }, { rel: 'c.txt', data: utf('Stal') }])
+    const c = new Batch({ ...env, ocr, ocrJobs: 1 }), q = c.add([{ rel: 'b.txt', data: utf('Beton C30/37') }, { rel: 'a.pdf', data: pdf }, { rel: 'c.txt', data: utf('Stal') }])
     setTimeout(() => c.interrupt(true), 300)
     s = await q
-    expect(s.docs.map((d) => [d.rel, d.masks])).toEqual([['b.txt', 0], ['a.pdf', 1]])
+    expect(s.docs.map((d) => [d.rel, d.masks])).toEqual([['b.txt', 0], ['a.pdf', 2]]) // strona, na której stanął, i następna
     expect(s.skipped.map((x) => x.rel)).toEqual(['c.txt'])
   })
   it('prawdziwy czytnik: po przekroczeniu czasu zgłasza błąd, a następna strona się czyta', async () => {
@@ -258,10 +258,10 @@ describe('PDF: zasłony na wielu stronach i arkusze większe niż A4', () => {
   })
   it('napis pionowy trafia na swoje miejsce na stronie', async () => {
     // atrapa czyta tylko kawałki obrócone: jeden wyraz w lewym górnym rogu obróconego obrazu, czyli przy lewej krawędzi, na dole arkusza
-    const p = await addOcr({ w: 1191, h: 842, text: '', boxes: [], bad: 0 }, (box, dpi) => { const k = dpi / 72, w = Math.round((box[2] - box[0]) * k), h = Math.round((box[3] - box[1]) * k); return { px: new Uint8Array(w * h), w, h, k, x: box[0], y: box[1] } },
+    const p = await addOcr({ w: 1191, h: 842, text: '', boxes: new Float32Array(0), bad: 0 }, (box, dpi) => { const k = dpi / 72, w = Math.round((box[2] - box[0]) * k), h = Math.round((box[3] - box[1]) * k); return { px: new Uint8Array(w * h), w, h, k, x: box[0], y: box[1] } },
       async (_, w, h, mode) => (mode === 'rozrzucone' && w > h * 5 ? [[{ conf: 90, chars: [...'Nowak'].map((t) => ({ t, b: [100, 50, 400, 100] as [number, number, number, number] })) }]] : []))
     expect(p.text.trim()).toBe('Nowak')
-    const b = p.boxes[0]!, k = 250 / 72
+    const b = [...p.boxes.slice(0, 4)], k = 250 / 72
     expect(b.map(Math.round)).toEqual([50 / k, 842 - 400 / k, 100 / k, 842 - 100 / k].map(Math.round))
   })
 })
