@@ -1,10 +1,10 @@
 // Jakie pliki program umie przeczytać, a co powiedzieć o pozostałych.
-export type Kind = 'pdf' | 'docx' | 'eml' | 'txt'
+export type Kind = 'pdf' | 'docx' | 'dxf' | 'eml' | 'txt'
 export const extOf = (n: string) => (n.match(/\.([^./\\]+)$/)?.[1] ?? '').toLowerCase()
-export const KINDS: Record<string, Kind> = { pdf: 'pdf', docx: 'docx', docm: 'docx', eml: 'eml', txt: 'txt', md: 'txt' }
+export const KINDS: Record<string, Kind> = { pdf: 'pdf', docx: 'docx', docm: 'docx', dxf: 'dxf', eml: 'eml', txt: 'txt', md: 'txt' }
 const HINT: Record<string, string> = {
   doc: 'stary format Worda. Otwórz go w Wordzie i zapisz jako .docx', odt: 'zapisz go jako .docx', rtf: 'zapisz go jako .docx', msg: 'mail z Outlooka. Zapisz go jako .eml albo wydrukuj do PDF',
-  xlsx: 'arkuszy Excela program jeszcze nie obsługuje. Można go wydrukować do PDF', xls: 'arkuszy Excela program jeszcze nie obsługuje. Można go wydrukować do PDF', dwg: 'rysunek CAD. Wydrukuj go do PDF', dxf: 'rysunek CAD. Wydrukuj go do PDF',
+  xlsx: 'arkuszy Excela program jeszcze nie obsługuje. Można go wydrukować do PDF', xls: 'arkuszy Excela program jeszcze nie obsługuje. Można go wydrukować do PDF', dwg: 'rysunek DWG. Zamień go na DXF w ODA File Converter (typ wyniku: 2018 ASCII DXF) i dodaj plik .dxf',
   jpg: 'zdjęcie. Zapisz je jako PDF, wtedy program przeczyta z niego tekst', jpeg: 'zdjęcie. Zapisz je jako PDF, wtedy program przeczyta z niego tekst', png: 'zdjęcie. Zapisz je jako PDF, wtedy program przeczyta z niego tekst', zip: 'rozpakuj go i wybierz pliki ze środka',
 }
 /** Dlaczego programu nie da się użyć do tego pliku. */

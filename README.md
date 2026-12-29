@@ -33,7 +33,7 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 - **Zestawienia faktur**: Faktury, przyciski „Excel” i „PDF”. Plik zawiera to, co widać na liście po ustawieniu filtrów (`src/lib/statements.ts`).
 - **Rozliczenie podwykonawców**: Faktury, zakładka „Podwykonawcy”. Umowa z aneksami, faktury po kolei, ile zostało w zł i w % (`src/lib/settle.ts`).
 - **Umowy, firmy i ustalenia z plików**: przycisk „Z plików przez Claude” albo pliki wrzucone prosto do rozmowy z Claude. Wpisy czekają na zatwierdzenie.
-- **Anonimizator**: ukrywa dane w PDF, skanach, Wordzie i mailach, zanim trafią do aplikacji i do Claude. Opis niżej.
+- **Anonimizator**: ukrywa dane w PDF, skanach, Wordzie, mailach i rysunkach DXF, zanim trafią do aplikacji i do Claude. Opis niżej.
 - **Rozmowy**: komunikator projektu. „Ogólna” jest dla wszystkich z dostępem do modułu, „Nowa rozmowa” dla wybranych osób. Pod plusem są zdjęcia (zmniejszają się same), pliki, notatki i odnośniki do rysunków, spraw czy umów. Kto nie ma dostępu do elementu, zobaczy tylko, że jest tam odnośnik. Z wiadomości zrobisz sprawę lub ustalenie (menu z trzema kropkami).
 - **Powiadomienia**: kliknij swoje nazwisko w menu, „Włącz na tym urządzeniu”, potem „Wyślij próbne”. Robi się to osobno na każdym telefonie i komputerze. Na iPhonie najpierw dodaj aplikację do ekranu początkowego (iOS 16.4 lub nowszy).
 - **AI**: Asystent AI, Nowe zadanie, potem „Kopiuj polecenie dla Claude” i wklejenie go w projekcie Claude, w którym prowadzone są kontrakty (nie w projekcie budowy aplikacji). Budowa kolejki: [docs/CLAUDE_KOLEJKA.md](docs/CLAUDE_KOLEJKA.md).
@@ -51,6 +51,7 @@ Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, któr
 | `registry.ts` | pilnuje, żeby „Kowalski” i „Kowalskiemu” dostali ten sam znacznik, np. `[OSOBA_1]` |
 | `pdf-read.ts`, `ocr.ts`, `word.ts`, `mail.ts` | odczyt plików, także skanów. Czytnik skanów ma limit czasu na stronę: strona, której nie odczyta, jest w całości zasłaniana, a reszta idzie dalej |
 | `pdf-write.ts` | nowy PDF: strona jest obrazem z czarnymi polami, więc pod czernią nie ma już tekstu |
+| `dxf-file.ts`, `dxf-view.ts` | rysunki DXF: podmienia same wartości, a współrzędne, kolory i układ przepisuje znak w znak |
 | `kinds.ts`, `folder.ts` | obsługiwane formaty, wczytanie całego folderu, zapis kopii we wskazanym folderze |
 | `batch.ts` | cała paczka oraz kontrola: czyta gotowy plik jeszcze raz i nie odda go, jeśli coś zostało |
 
@@ -61,6 +62,8 @@ O czym pamiętać:
 - Model myli się mniej więcej co szóstą nazwę (skuteczność 83% według autorów). Reguły i kontrola łapią większość reszty, ale przegląd przed zapisem jest konieczny.
 - Podpisów, pieczątek, logo i zdjęć program nie czyta. Zasłoń je prostokątem albo zaznacz „Usuń obrazy”.
 - To pseudonimizacja (art. 4 pkt 5 RODO), a nie anonimizacja. Dla Ciebie, bo masz klucz i oryginały, pliki nadal zawierają dane osobowe (motyw 26 RODO) i obowiązki z RODO nie znikają. Jak patrzeć na odbiorcę bez klucza, wyjaśnia wyrok TSUE C-413/23 P z 4 września 2025 r.
+- **Rysunki.** DWG zamień na DXF w ODA File Converter (typ wyniku: 2018 ASCII DXF). DXF to zwykły tekst: na przemian numer („kod”) i wartość, np. `8` i nazwa warstwy, `1` i treść napisu. Dane siedzą w nim nie tylko w napisach, ale też w atrybutach tabliczki, nazwach warstw, bloków i arkuszy, we właściwościach pliku, ścieżkach do podkładów i w danych dopisanych przez nakładki. Program czyści wszystkie te miejsca, a miniaturę, wklejone tabele Excela i obiekty nakładek usuwa w całości.
+- Rysunek po zmianie ma tę samą geometrię i układ, ale nazwy warstw i bloków z nazwiskiem lub firmą dostają znaczniki. Logo i podpis narysowane kreskami zasłoń prostokątem: w DXF to, co pod nim leży, znika z pliku. Kreska musi leżeć w nim w całości. Obrazy, podkłady PDF i odnośniki do innych rysunków to osobne pliki, ich treści DXF nie zawiera.
 - Nie obsługuje .doc, .xlsx, .msg i samych zdjęć. Taki plik wydrukuj do PDF albo zapisz jako .docx lub .eml.
 - Kopie trafiają do folderu, który wskażesz, w nowym podfolderze `anonimizacja_<data>`, więc oryginałów nic nie nadpisze. Potrafią to Chrome i Edge na komputerze. W innych przeglądarkach pobierasz paczkę ZIP. Strona zna tylko nazwę folderu, pełnej ścieżki przeglądarka jej nie podaje.
 - „Nowa paczka” i zamknięcie karty kasują wszystko z pamięci przeglądarki. Słowniki zostają na urządzeniu.

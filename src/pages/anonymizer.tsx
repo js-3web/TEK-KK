@@ -13,13 +13,14 @@ import { fmtSize } from '../lib/files'
 import { useLevel, useMe } from '../lib/session'
 import { AiJobForm } from '../ui/aijob'
 import { Area, Badge, Chips, Chk, confirmAsk, Drop, Empty, F, FileBtn, FormModal, hits, plural, Sel, toast, Txt } from '../ui/ui'
+import { DxfView } from './anon-dxf'
 import { AddDocs } from './documents'
 
 const PRESETS: Record<Preset, string> = { analiza: 'Do analizy przez Claude: ukryj wszystko', ewidencja: 'Umowa lub faktura do ewidencji: zostaw firmy, NIP, numery, kwoty i daty' }
 const MODES = [['max', 'Maksymalna'], ['balanced', 'Zrównoważona'], ['min', 'Tylko pewne']] as const
 export const AI_NOTE = 'Uwaga: materiał jest zanonimizowany. Znaczniki w nawiasach, np. [OSOBA_1] albo [FIRMA_2], zastępują prawdziwe dane. Ten sam znacznik to zawsze ta sama osoba, firma albo liczba. Nie zgaduj, co jest pod spodem, i nie zakładaj kontrahentów ani osób o nazwach będących znacznikami.'
 const run = (p: Promise<unknown>) => void p.catch((e: Error) => toast(e.message, true))
-const mime = (n: string) => (n.endsWith('.pdf') ? 'application/pdf' : n.endsWith('.docx') ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain')
+const mime = (n: string) => (n.endsWith('.pdf') ? 'application/pdf' : n.endsWith('.docx') ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : n.endsWith('.dxf') ? 'image/vnd.dxf' : 'text/plain')
 const blob = (d: Uint8Array, type: string) => new Blob([d as BlobPart], { type })
 
 export function AnonymizerPage({ projectId }: { projectId: string }) {
@@ -48,7 +49,7 @@ function Start() {
   return <div className="stack">
     <div className="card pad stack">
       <F l="Do czego przygotowujesz pliki"><Sel v={s.preset} set={(p) => run(anon.preset(p))} opts={PRESETS} /></F>
-      <Drop onFiles={(f) => anon.choose(fromInput(f))} onDropped={(d) => run(fromDrop(d).then(anon.choose))}><b>Przeciągnij pliki lub cały folder albo kliknij, żeby wybrać</b><div className="small">PDF (także skany), Word .docx, maile .eml i pliki .txt. Zanim program ruszy, pokaże listę, na której odznaczysz zbędne pliki.</div></Drop>
+      <Drop onFiles={(f) => anon.choose(fromInput(f))} onDropped={(d) => run(fromDrop(d).then(anon.choose))}><b>Przeciągnij pliki lub cały folder albo kliknij, żeby wybrać</b><div className="small">PDF (także skany), Word .docx, rysunki .dxf, maile .eml i pliki .txt. Zanim program ruszy, pokaże listę, na której odznaczysz zbędne pliki.</div></Drop>
       <div className="row wrap"><FolderBtn /><button className="btn" onClick={() => setDict(true)}>Moje słowniki</button></div>
     </div>
     <div className="card pad stack s small">
@@ -169,7 +170,7 @@ function ManualForm({ value, onClose }: { value: string; onClose: () => void }) 
 
 // ---------- podgląd dokumentu ----------
 function Preview({ doc, docs, pick, entries }: { doc: DocView; docs: DocView[]; pick: (id: string) => void; entries: EntryView[] }) {
-  const pdf = doc.pages > 0, [seg, setSeg] = useState(0), [look, setLook] = useState<'zaznaczenia' | 'wynik'>('zaznaczenia'), [mode, setMode] = useState<'strona' | 'tekst'>('strona'), [picked, setPicked] = useState(''), [form, setForm] = useState<string | null>(null), box = useRef<HTMLDivElement>(null)
+  const pdf = doc.pages > 0, cad = doc.spaces ?? [], [space, setSpace] = useState(0), [seg, setSeg] = useState(0), [look, setLook] = useState<'zaznaczenia' | 'wynik'>('zaznaczenia'), [mode, setMode] = useState<'strona' | 'tekst'>('strona'), [picked, setPicked] = useState(''), [form, setForm] = useState<string | null>(null), box = useRef<HTMLDivElement>(null)
   const page = doc.segments[seg]?.page, byKey = useMemo(() => new Map(entries.map((e) => [e.key, e])), [entries])
   useEffect(() => { // zaznaczony myszą tekst można od razu ukryć
     const f = () => { const x = getSelection(), t = x?.toString().replace(/\s+/g, ' ').trim() ?? ''; setPicked(t.length > 1 && t.length < 200 && box.current?.contains(x!.anchorNode) ? t : '') }
@@ -182,11 +183,12 @@ function Preview({ doc, docs, pick, entries }: { doc: DocView; docs: DocView[]; 
       <Sel aria-label="Dokument" v={doc.id} set={pick} opts={docs.map((d) => [d.id, `${d.rel}${d.error ? ' (błąd)' : ` (${d.found})`}`] as const)} />
       {doc.error ? <div className="note crit">{doc.error}. Tego pliku nie będzie w wyniku.</div> : <div className="row wrap">
         {pdf && <div className="row an-nav"><button className="btn ico sm" aria-label="Poprzednia strona" disabled={!seg} onClick={() => setSeg(seg - 1)}><ChevronLeft /></button><Sel aria-label="Strona" v={String(seg)} set={(v) => setSeg(+v)} opts={doc.segments.map((x, i) => [String(i), x.label + (x.ocr ? ' (skan)' : '')] as const)} /><button className="btn ico sm" aria-label="Następna strona" disabled={seg >= doc.segments.length - 1} onClick={() => setSeg(seg + 1)}><ChevronRight /></button></div>}
-        {pdf && <Chips label="Rodzaj podglądu" v={mode} set={setMode} items={[['strona', 'Strona'], ['tekst', 'Tekst']]} />}
+        {cad.length > 1 && mode === 'strona' && <Sel aria-label="Arkusz" className="in an-space" v={String(space)} set={(v) => setSpace(+v)} opts={cad.map((x, i) => [String(i), x] as const)} />}
+        {(pdf || cad.length > 0) && <Chips label="Rodzaj podglądu" v={mode} set={setMode} items={[['strona', pdf ? 'Strona' : 'Rysunek'], ['tekst', 'Tekst']]} />}
         <Chips label="Co pokazać" v={look} set={setLook} items={[['zaznaczenia', 'Znalezione'], ['wynik', 'Na gotowo']]} /></div>}
       {doc.warnings.length > 0 && !doc.error && <details className="note warn"><summary>{plural(doc.warnings.length, 'uwaga', 'uwagi', 'uwag')} do tego pliku</summary><ul>{doc.warnings.map((w) => <li key={w}>{w}</li>)}</ul></details>}
     </div>
-    <div ref={box}>{doc.error ? null : pdf && page !== undefined && mode === 'strona' ? <PageView doc={doc} page={page} look={look} toggle={toggle} /> : <div className="an-text" onClick={(e) => { const k = (e.target as HTMLElement).dataset?.k; if (k) toggle(k) }}>{(pdf ? [seg] : doc.segments.map((_, i) => i)).map((i) => <TextSeg key={i} doc={doc} seg={i} look={look} byKey={byKey} />)}</div>}</div>
+    <div ref={box}>{doc.error ? null : cad.length > 0 && mode === 'strona' ? <DxfView key={space} doc={doc} space={space} look={look} toggle={toggle} /> : pdf && page !== undefined && mode === 'strona' ? <PageView doc={doc} page={page} look={look} toggle={toggle} /> : <div className="an-text" onClick={(e) => { const k = (e.target as HTMLElement).dataset?.k; if (k) toggle(k) }}>{(pdf ? [seg] : doc.segments.map((_, i) => i)).map((i) => <TextSeg key={i} doc={doc} seg={i} look={look} byKey={byKey} />)}</div>}</div>
     {picked && <div className="an-pick"><span className="clip grow">„{picked}”</span><button className="btn pri sm" onMouseDown={(e) => e.preventDefault()} onClick={() => setForm(picked)}><EyeOff />Ukryj</button></div>}
     {form !== null && <ManualForm value={form} onClose={() => { setForm(null); getSelection()?.removeAllRanges() }} />}
   </div>

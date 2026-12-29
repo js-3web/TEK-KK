@@ -95,6 +95,8 @@ export const anon = {
   view: (id: string, seg: number) => call('view', id, seg),
   boxes: (id: string, page: number) => call('boxes', id, page),
   image: (id: string, page: number) => call('image', id, page),
+  drawing: (id: string, space: number) => call('drawing', id, space),
+  look: (id: string, space: number) => call('look', id, space),
   async export(opt: { noImages: boolean; txt: boolean }) {
     // o zgodę pytamy teraz: zapis kończy się po minutach, a wtedy przeglądarka już o nią nie zapyta
     const ok = !store.folder || await allow(store.folder).catch(() => false)
