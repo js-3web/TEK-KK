@@ -2,6 +2,7 @@
 // Zasada: jeśli w gotowym pliku zostało cokolwiek, co miało być ukryte, plik NIE jest oddawany.
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
 import { CATEGORIES, Detector, INSTITUTION, LEGAL, scanMissed, upFirst, type Cat, type Finding, type Lists, type Source } from './detect'
+import { extOf, KINDS, why, type Kind } from './kinds'
 import { STOP_CAP } from './lists'
 import { mailSegments, readMail, readText, type Mail } from './mail'
 import type { Nlp } from './nlp'
@@ -10,28 +11,21 @@ import { pageRuns, paint, PdfOut, runsText, type Jpeg } from './pdf-write'
 import { fold, Registry, similar, type Entry, type Mode, type Span } from './registry'
 import { docxText, readDocx, writeDocx, type Segment } from './word'
 
-export type Kind = 'pdf' | 'docx' | 'eml' | 'txt'
 export interface Env { nlp: Nlp | null; pdfium: () => Promise<WrappedPdfiumModule>; ocr?: Ocr; ocrJobs?: number; jpeg?: Jpeg; lists?: Lists; progress?: (msg: string, done: number, total: number) => void }
 export interface InFile { rel: string; data: ArrayBuffer }
+/** Plik bez kopii i powód. own: odznaczony przez użytkownika. */
+export interface Left { rel: string; why: string; own?: boolean }
 export type Status = 'OK' | 'SPRAWDŹ' | 'BŁĄD'
 export interface Out { status: Status; name: string; n: number; issues: string[]; missed: { cat: Cat; value: string }[] }
 interface Doc { id: string; rel: string; kind: Kind; parent?: string; data: ArrayBuffer; segments: Segment[]; warnings: string[]; error: string; pages: PageText[]; infos: PageInfo[]; masks: Box[][]; mail?: Mail; out?: Out }
 
 export interface EntryView { key: string; value: string; cat: Cat; token: string; on: boolean; conf: number; src: Source; user: boolean | null; count: number; docs: number }
 export interface DocView { id: string; rel: string; kind: Kind; parent?: string; warnings: string[]; error: string; segments: { label: string; page?: number; ocr?: boolean }[]; pages: number; masks: number; found: number; out?: Out }
-export interface State { entries: EntryView[]; docs: DocView[]; skipped: { rel: string; why: string }[]; mode: Mode; catOn: Record<Cat, boolean> }
+export interface State { entries: EntryView[]; docs: DocView[]; skipped: Left[]; mode: Mode; catOn: Record<Cat, boolean> }
 export interface Chunk { t: string; key?: string; on?: boolean }
 export interface PageBox { box: Box; key: string; on: boolean; token: string }
 export interface Result { files: { name: string; data: Uint8Array }[]; key: string; report: string; state: State }
 
-export const extOf = (n: string) => (n.match(/\.([^./\\]+)$/)?.[1] ?? '').toLowerCase()
-const KINDS: Record<string, Kind> = { pdf: 'pdf', docx: 'docx', docm: 'docx', eml: 'eml', txt: 'txt', md: 'txt' }
-const HINT: Record<string, string> = {
-  doc: 'stary format Worda. Otwórz go w Wordzie i zapisz jako .docx', odt: 'zapisz go jako .docx', rtf: 'zapisz go jako .docx', msg: 'mail z Outlooka. Zapisz go jako .eml albo wydrukuj do PDF',
-  xlsx: 'arkuszy Excela program jeszcze nie obsługuje. Można go wydrukować do PDF', xls: 'arkuszy Excela program jeszcze nie obsługuje. Można go wydrukować do PDF', dwg: 'rysunek CAD. Wydrukuj go do PDF', dxf: 'rysunek CAD. Wydrukuj go do PDF',
-  jpg: 'zdjęcie. Zapisz je jako PDF, wtedy program przeczyta z niego tekst', jpeg: 'zdjęcie. Zapisz je jako PDF, wtedy program przeczyta z niego tekst', png: 'zdjęcie. Zapisz je jako PDF, wtedy program przeczyta z niego tekst', zip: 'rozpakuj go i wybierz pliki ze środka',
-}
-const why = (n: string) => HINT[extOf(n)] ?? 'nieobsługiwany format'
 const TOKEN = /\[(?:[A-Z_]+_\d+|UKRYTE)\]/g
 const blank = (s: string) => s.replace(TOKEN, (m) => ' '.repeat(m.length)) // znacznik [KWOTA_10] nie jest pozostałością liczby 10
 const COMPANYISH = /(?<![\p{L}])(biuro|firma|sekretariat|kancelaria|pracownia|studio|projekt\p{L}*|office|info|kontakt|zesp[óo]ł|dzia[łl]|sp\.|s\.a\.|group|team|support|serwis|urz[ąę]d|starostwo|gmina)(?![\p{L}])/iu
@@ -42,7 +36,7 @@ const csv = (rows: (string | number)[][]) => '\ufeff' + rows.map((r) => r.map((x
 
 export class Batch {
   private env: Env; private det: Detector
-  reg: Registry; docs: Doc[] = []; skipped: { rel: string; why: string }[] = []
+  reg: Registry; docs: Doc[] = []; skipped: Left[] = []
   constructor(env: Env) { this.env = env; this.det = new Detector(env.nlp, env.lists); this.reg = new Registry(this.det.lemma) }
   // ---------- postęp i przerywanie ----------
   private stopAll = false; private halt = new AbortController(); private turn = ''
@@ -55,8 +49,10 @@ export class Batch {
   private doc = (id: string) => this.docs.find((d) => d.id === id)!
 
   // ---------- wczytanie i analiza ----------
-  async add(files: InFile[]): Promise<State> {
+  async add(files: InFile[], left: Left[] = []): Promise<State> {
     let k = 0
+    const now = new Set([...files, ...left].map((x) => x.rel)) // plik dodany drugi raz: liczy się nowa decyzja
+    this.skipped = [...this.skipped.filter((x) => !now.has(x.rel)), ...left]
     this.stopAll = false
     for (const f of files) {
       if (this.stopAll) { this.skipped.push({ rel: f.rel, why: 'przerwano, zanim przyszła na niego kolej. Dodaj go jeszcze raz' }); continue }
@@ -360,6 +356,6 @@ export class Batch {
   private reportCsv = () => csv([
     ['plik_wynikowy', 'status', 'liczba_podmian', 'uwagi', 'mozliwe_pominiecia'],
     ...this.docs.map((d) => [d.out?.name || this.rename(d.rel), d.out?.status ?? '', d.out?.n ?? 0, (d.out?.issues ?? []).join(' | '), [...new Set(d.out?.missed.map((m) => CATEGORIES[m.cat]))].join(', ')]),
-    ...this.skipped.map((s) => [this.rename(s.rel), 'POMINIĘTY', 0, s.why, '']),
+    ...this.skipped.map((s) => [this.rename(s.rel), s.own ? 'ODZNACZONY' : 'POMINIĘTY', 0, s.why, '']),
   ])
 }

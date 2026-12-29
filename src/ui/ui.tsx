@@ -115,12 +115,13 @@ export function FileBtn({ onFiles, accept, multiple, capture, children, classNam
   const ref = useRef<HTMLInputElement>(null)
   return <><button type="button" className={className} disabled={disabled} onClick={() => ref.current?.click()}>{children}</button><input ref={ref} type="file" hidden accept={accept} multiple={multiple} {...(capture ? { capture: 'environment' as const } : {})} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) onFiles(f) }} /></>
 }
-export function Drop({ onFiles, accept, multiple = true, children }: { onFiles: (f: File[]) => void; accept?: string; multiple?: boolean; children: ReactNode }) {
+/** onDropped: własna obsługa upuszczenia, np. całych folderów. */
+export function Drop({ onFiles, onDropped, accept, multiple = true, children }: { onFiles: (f: File[]) => void; onDropped?: (d: DataTransfer) => void; accept?: string; multiple?: boolean; children: ReactNode }) {
   const [over, setOver] = useState(false)
   const ref = useRef<HTMLInputElement>(null)
   return (
     <button type="button" className={'drop' + (over ? ' over' : '')} onClick={() => ref.current?.click()} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
-      onDrop={(e) => { e.preventDefault(); setOver(false); const f = [...e.dataTransfer.files]; if (f.length) onFiles(multiple ? f : f.slice(0, 1)) }}>
+      onDrop={(e) => { e.preventDefault(); setOver(false); if (onDropped) { onDropped(e.dataTransfer); return } const f = [...e.dataTransfer.files]; if (f.length) onFiles(multiple ? f : f.slice(0, 1)) }}>
       {children}<input ref={ref} type="file" hidden accept={accept} multiple={multiple} onClick={(e) => e.stopPropagation()} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) onFiles(f) }} />
     </button>
   )
