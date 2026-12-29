@@ -8,14 +8,15 @@ import type { Batch, InFile, Left, Result, State } from './batch'
 import type { Cat, Lists } from './detect'
 import { allow, forgetFolder, lastFolder, pickFolder, SaveError, saveTo, type Chosen, type Dir, type Saved } from './folder'
 import { extOf, KINDS, why } from './kinds'
+import type { Peek } from './pdf-read'
 import { presetCats, type Preset } from './presets'
 
 /** Pozycja listy przed startem. why: powód, dla którego programu nie da się użyć. */
-export interface Pick { rel: string; file?: File; on: boolean; why: string; again: boolean }
+export interface Pick { rel: string; file?: File; on: boolean; why: string; again: boolean; peek?: Peek }
 /** Zapis we wskazanym folderze: trwa (n z total), udany albo nieudany (err). */
 interface Disk { n: number; total: number; done: Saved | null; err: string }
-interface Store { pick: Pick[] | null; folder: Dir | null; disk: Disk | null; busy: string; done: number; total: number; since: number; moved: number; state: State | null; result: Result | null; preset: Preset; keySaved: boolean; version: number; open: { doc: string; page: number } | null }
-const EMPTY: Store = { pick: null, folder: null, disk: null, busy: '', done: 0, total: 0, since: 0, moved: 0, state: null, result: null, preset: 'analiza', keySaved: true, version: 0, open: null }
+interface Store { pick: Pick[] | null; folder: Dir | null; disk: Disk | null; busy: string; done: number; total: number; eta: number; since: number; moved: number; state: State | null; result: Result | null; preset: Preset; keySaved: boolean; version: number; open: { doc: string; page: number } | null }
+const EMPTY: Store = { pick: null, folder: null, disk: null, busy: '', done: 0, total: 0, eta: 0, since: 0, moved: 0, state: null, result: null, preset: 'analiza', keySaved: true, version: 0, open: null }
 let store = EMPTY
 const subs = new Set<() => void>()
 const put = (p: Partial<Store>) => {
@@ -36,8 +37,9 @@ const wait = new Map<number, { ok: (r: unknown) => void; bad: (e: Error) => void
 const send = <T,>(m: string, ...a: unknown[]) => post<T>([], m, ...a)
 /** give: dane, które przenosimy do wątku zamiast kopiować, żeby duża paczka nie zajmowała pamięci dwa razy. */
 const post = <T,>(give: ArrayBuffer[], m: string, ...a: unknown[]) => new Promise<T>((ok, bad) => { const id = next++; wait.set(id, { ok: ok as (r: unknown) => void, bad }); worker!.postMessage({ id, m, a }, give) })
-function start() {
-  if (ready) return ready
+const base = () => new URL('anonimizator/', document.baseURI).href
+function open() {
+  if (worker) return
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
   worker.onmessage = (e: MessageEvent<{ id?: number; r?: unknown; e?: string; msg?: string; done?: number; total?: number }>) => {
     const { id, r, e: err, msg, done, total } = e.data
@@ -47,7 +49,11 @@ function start() {
     if (err !== undefined) w?.bad(new Error(err)); else w?.ok(r)
   }
   worker.onerror = (e) => { e.preventDefault(); const x = new Error('Anonimizator przerwał pracę, prawdopodobnie zabrakło pamięci. Wybierz mniej plików naraz'); for (const w of wait.values()) w.bad(x); wait.clear(); stop() }
-  ready = send('start', new URL('anonimizator/', document.baseURI).href, getLists())
+}
+function start() {
+  if (ready) return ready
+  open()
+  ready = send('start', base(), getLists())
   ready.catch(() => stop())
   return ready
 }
@@ -58,8 +64,34 @@ const call = <K extends keyof Api>(m: K, ...a: Parameters<Api[K]>) => send(m, ..
 /** Zmiana decyzji: nowy stan, a wcześniejszy zapis przestaje być aktualny. */
 const change = async (p: Promise<State>) => { const state = await p; put({ state, result: null, version: store.version + 1 }) }
 
-const begin = (busy: string) => { const t = Date.now(); put({ busy, done: 0, total: 0, since: t, moved: t }) }
+const begin = (busy: string, eta = 0) => { const t = Date.now(); put({ busy, done: 0, total: 0, eta, since: t, moved: t }) }
 
+// ---------- przewidywany czas ----------
+// Program zna liczbę stron i skanów. Ile trwa jedna strona, zależy od komputera, więc po każdej paczce poprawia swoją miarę.
+const TEMPO = 'tekkk-anonimizator-tempo'
+const tempo = () => { try { return +(localStorage.getItem(TEMPO) ?? 0) || 1.3 } catch { return 1.3 } }
+const cores = Math.max(1, Math.min(5, (navigator.hardwareConcurrency || 2) - 1))
+const effort = (l: Pick[]) => l.reduce((s, { file, peek: p }) => s + (p ? (p.pages - p.scans - p.big) * 0.15 + (p.scans * 5 + p.big * 11) / cores : 0.3 + (file?.size ?? 0) / 2e7), 0)
+/** Szacunek w sekundach: sama analiza i osobno zapis z kontrolą, bo skany czytamy wtedy drugi raz. */
+export const guess = (l: Pick[]) => { const s = effort(l) * tempo(); return { read: s, save: s * 0.9 } }
+/** Zagląda do kolejnych plików z listy: ile mają stron i skanów, czy nie są na hasło. Jeden plik naraz, żeby „Rozpocznij” nie czekało. */
+let looking = false
+async function peekAll() {
+  if (looking) return
+  looking = true
+  try {
+    for (let x; (x = store.pick?.find((q) => q.file && !q.why && !q.peek && extOf(q.rel) === 'pdf')) && !store.busy;) {
+      const { file, rel } = x, now = (p: Partial<Pick>) => put({ pick: store.pick?.map((q) => (q.file === file ? { ...q, ...p } : q)) ?? null })
+      try { open(); now({ peek: await send<Peek>('peek', base(), file) }) } catch (e) {
+        const m = (e as Error).message
+        now(/hasłem|uszkodzony/.test(m) ? { on: false, why: m.includes('hasłem') ? 'PDF jest zabezpieczony hasłem. Otwórz go i wydrukuj do nowego PDF bez hasła' : 'plik PDF jest uszkodzony' } : { peek: { pages: 0, scans: 0, big: 0 } })
+        console.warn('Anonimizator: nie sprawdzono pliku', rel, e)
+      }
+    }
+  } finally { looking = false }
+}
+
+let stopped = false // przerwana paczka nie mówi nic o szybkości komputera
 export const anon = {
   /** Wybrane pliki trafiają najpierw na listę. Nic się nie dzieje, dopóki użytkownik nie kliknie „Rozpocznij”. */
   choose(files: Chosen[]) {
@@ -71,20 +103,25 @@ export const anon = {
     }
     const dir = (r: string) => r.slice(0, r.lastIndexOf('/') + 1), cmp = (a: string, b: string) => a.localeCompare(b, 'pl', { numeric: true })
     put({ pick: [...all.values()].sort((a, b) => cmp(dir(a.rel), dir(b.rel)) || cmp(a.rel, b.rel)) })
+    void peekAll()
     if (!store.folder) void lastFolder().then((folder) => { if (folder && !store.folder) put({ folder }) })
   },
   tick: (rels: string[], on: boolean) => { const w = new Set(rels); put({ pick: store.pick!.map((x) => (w.has(x.rel) && !x.why ? { ...x, on } : x)) }) },
   unpick: () => put({ pick: null }),
   async add() {
     const list = store.pick!, go = list.filter((x) => x.on)
-    begin(store.state ? 'Wczytuję pliki' : 'Uruchamiam program (za pierwszym razem pobiera ok. 25 MB)')
+    stopped = false
+    const plan = guess(go).read, seen = go.every((x) => x.peek || extOf(x.rel) !== 'pdf')
+    begin(store.state ? 'Wczytuję pliki' : 'Uruchamiam program (za pierwszym razem pobiera ok. 25 MB)', seen ? plan : 0)
     try {
       const left: Left[] = list.filter((x) => !x.on && !x.again).map((x) => (x.why ? { rel: x.rel, why: x.why } : { rel: x.rel, why: 'bez anonimizacji, odznaczony na liście przed startem', own: true }))
       const inp: InFile[] = []
       for (const x of go) try { inp.push({ rel: x.rel, data: await x.file!.arrayBuffer() }) } catch { left.push({ rel: x.rel, why: 'nie udało się go odczytać z dysku. Jeśli leży tylko w chmurze (np. OneDrive), otwórz go raz i dodaj jeszcze raz' }) }
       await start()
+      const t0 = Date.now()
       const first = !store.state
       let state = await post<State>(inp.map((x) => x.data), 'add', inp, left)
+      if (seen && plan > 8 && !stopped) try { localStorage.setItem(TEMPO, String(Math.min(8, Math.max(0.2, (tempo() * (1 + (Date.now() - t0) / 1000 / plan)) / 2)))) } catch { /* tryb prywatny */ }
       if (first && store.preset === 'ewidencja') state = await call('setCats', presetCats('ewidencja'))
       put({ state, result: null, pick: null, version: store.version + 1 })
     } finally { put({ busy: '' }) }
@@ -97,6 +134,8 @@ export const anon = {
   addManual: (v: string, c: Cat) => change(call('addManual', v, c)),
   addMask: (id: string, page: number, box: [number, number, number, number]) => change(call('addMask', id, page, box)),
   dropMask: (id: string, page: number, i: number, all = false) => change(call('dropMask', id, page, i, all)),
+  setMark: (id: string, page: number, i: number, on: boolean, all = false) => change(call('setMark', id, page, i, on, all)),
+  setMarks: (on: boolean) => change(call('setMarks', on)),
   repeatMask: (id: string, page: number, i: number) => change(call('repeatMask', id, page, i)),
   view: (id: string, seg: number) => call('view', id, seg),
   boxes: (id: string, page: number) => call('boxes', id, page),
@@ -121,7 +160,7 @@ export const anon = {
     try { now({ done: await saveTo(folder, stamp, files, disk?.done, (n) => now({ n })) }) } catch (e) { now({ err: (e as Error).message, done: e instanceof SaveError ? e.saved : disk?.done ?? null }) }
   },
   /** all: zakończ całość. Bez tego: nie czekaj na bieżący plik i idź do następnego. */
-  interrupt: (all: boolean) => worker?.postMessage({ id: 0, m: 'interrupt', a: [all] }),
+  interrupt: (all: boolean) => { stopped = true; worker?.postMessage({ id: 0, m: 'interrupt', a: [all] }) },
   zip: (stamp: string) => send<Uint8Array>('zip', stamp),
   keySaved: () => put({ keySaved: true }),
   /** Z wyniku z powrotem do przeglądu, od razu na wskazaną stronę. */

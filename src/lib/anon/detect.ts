@@ -62,10 +62,14 @@ const RULES: [Cat, RegExp, number][] = [
   ['UPRAWNIENIA', rx(`${B}[A-Z]{3}\\/(?:\\d{3,5}\\/[A-Z]{3,6}|[A-Z]{2}\\/\\d{3,5})\\/\\d{2,4}${E}`), 0],
   ['UPRAWNIENIA', rx(`${B}(?:upr\\.|uprawnie[ńn]\\p{L}*)(?:\\s+[\\p{L}.\\-]{1,24}){0,10}?\\s*(?:nr|numer)\\.?\\s*(?:ewid\\.)?\\s*:?\\s*((?=[${L}/.\\-]*\\d)[${L}][${L}/.\\-]*[${L}])`, 'i'), 1],
   ['UPRAWNIENIA', rx(`${B}(?:${ci('upr')}\\.|${ci('uprawnie')}[ńn]\\p{L}*)(?:\\s+[${LO}.\\-]{2,20}){0,5}?\\s*((?=[^\\s]*\\d)[${UP}][${L}.\\-]*[/\\-][${L}/.\\-]*[${L}])`), 1],
+  // 12/WPOKK/2014, WP-OIA/OKK/UpB/12/2008: architekci. UAN-7342/17/92, GP-KZ-7342/12/94, St-245/88: wydane przed 1995 r., każdy urząd pisał po swojemu
+  ['UPRAWNIENIA', rx(`(?<![${L}/.\\-])(?=[${L}/.\\-]*\\d)(?:[${L}.\\-]+\\/)+(?:[A-Z]{0,3}OKK|UpB|OIA|OIIB|P[OW]O[A-Z]{1,2}|PWB[A-Z]{1,3}|ZO[A-Z]{2})(?:\\/[${L}.\\-]+)+(?![${L}/])`), 0],
+  ['UPRAWNIENIA', rx(`(?<![${L}/.\\-])(?!(?:PN|BN|EN|ISO|DIN|ZN|AT|ETA|KNR|KNNR|ITB|D)[.\\-])(?:[A-Z]{2,4}|St|Wa|Kr|Gd|Lo)[.\\-](?:[IVX]{1,4}[.\\-])?(?:[A-Z]{1,3}[.\\-])?\\d{2,4}(?:[\\-/]\\d{1,4}){1,3}(?<=\\/(?:19)?[6-9]\\d)(?![${L}/\\-])`), 0],
+  ['UPRAWNIENIA', rx(`(?:${ci('izb')}[${L}]*|IARP|OIA|${ci('człon')}[${L}]*|${ci('upr')}[${L}]*)[^\\n]{0,40}?${B}((?:DS|KP|LB|LO|LU|MA|MP|MZ|OP|PK|PL|PD|PO|SL|SW|WM|WP|ZP)-\\d{4})${E}`), 1],
   ['NR_DOKUMENTU', rx(`(?<!Dz\\. U\\. )(?<!Dz\\.U\\. )(?<!art\\. )${B}(?:nr|Nr|NR|numer|Numer|No|sygn(?:\\.|atura)?(?:\\s+akt)?|znak(?:\\s+sprawy)?)\\.?\\s*:?\\s*((?=[${L}/.\\-]*\\d)[A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż][${L}/.\\-]*[${L}])`), 1],
   ['KWOTA', rx(`(?<![${L},.])\\d{1,3}(?:[ \\u00a0\\u202f.]\\d{3})*(?:,\\d{1,2})?\\s?(?:zł|PLN|złotych|złote|zl|EUR|euro|€|USD)${E}|(?<![${L},.])\\d+(?:,\\d{1,2})?\\s?(?:zł|PLN|złotych|złote|EUR|euro|€|USD)${E}|(?<![${L},.])\\d{1,3}(?:[ \\u00a0\\u202f.]\\d{3})+,\\d{2}(?!\\d)`, 'i'), 0],
   ['KWOTA', rx('słownie\\s*:?\\s*([^\\n)\\]]{3,160}(?:\\/100|złotych|złote|zł|groszy|PLN))', 'i'), 1],
-  ['FIRMA', rx(`(?:${B}Firm[aąęy]\\s+)?((?:[${UP}„"][${L}\\-&.„”"]*\\s+){1,4}(?:[Ss]p\\.?\\s*[z2]\\s*[oO0]\\.?\\s*[oO0]\\.?|S\\.\\s?A\\.?|[Ss]p\\.\\s*j\\.|[Ss]p\\.\\s*k\\.|Spółka z ograniczoną odpowiedzialnością|Spółka Akcyjna|Spółka Jawna|Spółka komandytowa))`), 1],
+  ['FIRMA', rx(`(?:${B}Firm[aąęy]\\s+)?${B}((?:[${UP}„"][${L}\\-&.„”"]*\\s+){1,4}(?:[Ss][pP]\\.?\\s*[zZ2]\\s*[oO0]\\s*[.,]?\\s*[oO0]\\.?|S\\.\\s?A\\.?|[Ss]p\\.\\s*j\\.|[Ss]p\\.\\s*k\\.|Spółka z ograniczoną odpowiedzialnością|Spółka Akcyjna|Spółka Jawna|Spółka komandytowa))`), 1],
   ['KOD_POCZTOWY', rx(`${NB}\\d{2}-\\d{3}${NA}`), 0],
   ['DATA', rx(`${B}\\d{1,2}[./\\-]\\d{1,2}[./\\-]\\d{4}${E}|${B}\\d{4}-\\d{2}-\\d{2}${E}|${B}\\d{1,2}\\s+(?:stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|września|października|listopada|grudnia)\\s+\\d{4}${E}`, 'i'), 0],
 ]
@@ -120,7 +124,7 @@ const SOFT = new Set<Cat>(['OSOBA', 'FIRMA', 'MIEJSCOWOSC', 'MIEJSCE', 'ADRES'])
 const EDGE = /^[.,;:()[\]„”"'\-–/]+|[.,;:()[\]„”"'\-–/]+$/g
 const cut = (s: string, set: string) => { let a = 0, b = s.length; while (a < b && set.includes(s[a])) a++; while (b > a && set.includes(s[b - 1])) b--; return s.slice(a, b) }
 /** Forma prawna na końcu nazwy: „Budex Sp. z o.o.” i „Budex” to ta sama firma. */
-export const LEGAL = /(?<![\p{L}\p{N}_])(sp\.?\s*z\s*o\.?\s*o\.?|s\.\s*a\.?|sp\.?\s*[jk]\.?|sp\.?|spółka.*)$/iu
+export const LEGAL = /(?<![\p{L}\p{N}_])(sp\.?\s*[z2]\s*[o0]\s*[.,]?\s*[o0]\.?|s\.\s*a\.?|sp\.?\s*[jk]\.?|sp\.?|spółka.*)$/iu
 const LEGAL_ONLY = /^\s*(?:sp\.|s\.|spółka)/i
 const bare = (s: string) => cut(norm(s), ' .,;:()')
 export const upFirst = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
@@ -157,10 +161,12 @@ export function decaps(text: string, lemma: (w: string) => string = (w) => w): s
     ws.forEach((m, k) => {
       const w = m[0], l = w.toLowerCase(), t = titled(w), gap = line.slice(last, m.index)
       const person = name(k) || name(k - 1) || name(k + 1) || /(?:^|[^\p{L}])(?:mgr|in[żz]\.?|arch\.|dr|\p{Lu}\.)\s*$/u.test(out + gap)
+      const street = /(?:^|[^\p{L}])(?:ul|al|os|ulica|aleja|osiedle)\.?\s+$/iu.test(out + gap) // „UL. PRZEMYSŁOWA”: tu „przemysłowa” to nazwa ulicy
       const trade = isTrade(l) || isTrade(lemma(l).toLowerCase()) || likeTrade(l)
       const v = l.length !== w.length ? w
         : ROLE_UP.test(t) ? t
         : mixed ? (/^(?:mgr|in[żz]|arch|dr|upr|ul|budowy|robót|nadzoru|projektanta)$/.test(l) ? l : w)
+        : street && w.length > 2 ? t
         : SMALL.has(l) || (l.length > 4 && SMALL.has(lemma(l).toLowerCase())) ? (l.length === 1 && /^\.\s?\p{Lu}{3,}/u.test(line.slice(m.index + 1)) ? w : l) // „J. KOWALSKI” to inicjał, „SP. J.” nie
         : name(k) ? t
         : (w.length < 4 && !person) || isPlanSymbol(w) ? w
@@ -170,6 +176,13 @@ export function decaps(text: string, lemma: (w: string) => string = (w) => w): s
     return out + line.slice(last)
   }).join('\n')
 }
+
+const FIRM_HEAD = rx(`${B}(?:Pracowni[aąęi]|Biur[oa]|Zakład[uey]?|Przedsiębiorstw[oa]|Firm[aąęy]|Studio|Atelier|P\\.?\\s?P\\.?\\s?H\\.?\\s?U\\.?|P\\.?\\s?H\\.?\\s?U\\.?|P\\.?\\s?U\\.?\\s?H\\.?|F\\.?\\s?H\\.?\\s?U\\.?)(?=[ \\t])`)
+/** Wyrazy opisujące rodzaj działalności, a nie nazwę. */
+const GENERIC = /^(?:projekt|in[żz]ynier|architekt|konstrukc|budow|us[łl]ug|techn|produkc|handl|instalac|nadz[oó]r|obs[łl]ug|wielobran[żz]|geodez|geolog|geotech|drog|elektr|sanit|wykonaw|og[óo]ln|pomiar|kosztor|doradz|rzeczoznaw|inwesty|energet|przemys[łl]|remont|transport|klient|zarz[ąa]d|kadr|rachun|g[łl][óo]wn|asysten|imi[ęe]|nazwisk|numer|(?:i|oraz|w|z|dla|s\.?c)\.?$)/iu
+const ONLY_NAME = rx(`^[ \\t]*(?:${DEG}\\s+)*(${CAP}(?:[ \\t]+${CAP}){1,2})[ \\t]*$`)
+/** Wiersz, po którym w tabeli stoi nazwisko: funkcja albo sam tytuł zawodowy. */
+const HOLDER = /^\s*(?:(?:g[łl][óo]wny\s+)?projektant\p{L}*|projektowa[łl]a?|sprawdzaj[ąa]c\p{L}*|sprawdzi[łl]a?|opracowa[łl]a?|opracowuj[ąa]c\p{L}*|asystent\p{L}*(?:\s+projektanta)?|rysowa[łl]a?|kre[śs]li[łl]a?|weryfik\p{L}*|zatwierdzi[łl]a?|autor\p{L}*|kierownik\s+\p{L}+|inspektor\s+\p{L}+|(?:(?:mgr|in[żz]|dr|hab|arch|tech|bud)\.?\s*)+)\s*:?\s*$/iu
 
 /** Początek i koniec wybranej grupy wzorca. */
 const at = (m: RegExpMatchArray, g = 1) => m.indices![g] as [number, number]
@@ -231,10 +244,13 @@ export class Detector {
         if (q > 0) s += q
         else for (let w = /^(\S+)\s+(?=\S+\s+\S)/.exec(text.slice(s, e)); w && (ROLE_UP.test(w[1]) || STOP_CAP.has(cut(w[1], '.,:')) && this.isTradeTerm(w[1])); w = /^(\S+)\s+(?=\S+\s+\S)/.exec(text.slice(s, e))) s += w[0].length
       }
+      const nl = cat === 'FIRMA' ? text.slice(s, e).lastIndexOf('\n') : -1
+      if (!free(s, e) && nl > 0 && !LEGAL_ONLY.test(text.slice(s + nl))) s += nl + 1 // w poprzednim wierszu są inne dane
       if (!free(s, e)) continue
       if (cat === 'NR_DOKUMENTU' && (!(/[/-]|\p{L}/u.test(m[g]) || m[g].length >= 5) || DRAWING_NO.test(text.slice(Math.max(0, m.index - 16), m.index)))) continue // „rys. nr K-01” to nie dane
       add(cat, s, e, 'regula')
     }
+    this.firms(text, free, add)
     ID_RULES.forEach(([cat, re, ok], k) => {
       for (const m of text.matchAll(re)) {
         const s = m.index, e = s + m[0].length
@@ -268,6 +284,7 @@ export class Detector {
       if (/^Pa[nń]/.test(m[0]) && !POST.test(words[0])) sure.add(v)
       add('OSOBA', s, e, 'podpowiedz', this.hasFirstName(words) ? 3 : 2)
     }
+    this.tablePeople(text, free, add)
     if (this.nlp) this.model(this.nlp, text, free, add, rules)
     this.signatures(text, free, add)
 
@@ -278,6 +295,35 @@ export class Detector {
       if (!SOFT.has(f.cat) || (f.src !== 'model' && f.src !== 'podpowiedz')) return true
       return sure.has(f.value) || !this.isTradeTerm(f.value) && !f.value.split(/\s+/).every((x) => { const w = cut(x, '.,;:()'); return isPlanSymbol(w) || TECH.test(w) || this.isTradeTerm(w) })
     })
+  }
+
+  /** „Pracownia Projektowa KONSTRUKTOR”, „Zakład Usług Budowlanych ARKA”: rodzaj działalności, a po nim nazwa własna. Bez nazwy („biuro projektowe”) to nie firma. */
+  private firms(text: string, free: (s: number, e: number) => boolean, add: Add) {
+    for (const m of text.matchAll(FIRM_HEAD)) {
+      const s = m.index, rest = text.slice(s + m[0].length).split(/[\n,;:()|\d]|(?<=\p{Ll}{3})\.(?:\s|$)/u, 1)[0], ws = [...rest.matchAll(/[„"”]?[^\s„"”]+[„"”]?/g)]
+      let end = -1
+      for (const [i, x] of ws.slice(0, 9).entries()) {
+        const w = x[0].replace(EDGE, ''), t = titled(w), next = ws[i + 1]?.[0] ?? ''
+        if (GENERIC.test(w) || STOP_CAP.has(t) || (w !== w.toUpperCase() && this.isTradeTerm(w))) continue // „DREWBUD” przypomina „drewno”, ale wersaliki w zwykłym zdaniu to nazwa
+        if (!/^\p{Lu}/u.test(w) || (FIRST_NAMES.has(t) && /^\p{Lu}/u.test(next))) break // dalej zwykłe zdanie albo imię i nazwisko właściciela, które ma własny znacznik
+        end = x.index + x[0].length
+      }
+      if (end > 0 && free(s, s + m[0].length + end)) add('FIRMA', s, s + m[0].length + end, 'podpowiedz', 2)
+    }
+  }
+  /** Tabela podpisów: w jednym wierszu funkcja albo tytuł, w następnym samo imię i nazwisko, często spoza polskiej listy imion. */
+  private tablePeople(text: string, free: (s: number, e: number) => boolean, add: Add) {
+    const lines = text.split('\n')
+    let at0 = 0, a = '', b = ''
+    for (const line of lines) {
+      const m = ONLY_NAME.exec(line)
+      if (m && (HOLDER.test(a) || HOLDER.test(b)) && !m[1].split(/\s+/).some((w) => { const t = titled(cut(w, '.')); return STOP_CAP.has(t) || GENERIC.test(t) || this.isTradeTerm(t) }) && !INSTITUTION.test(m[1])) {
+        const [s, e] = at(m).map((x) => x + at0)
+        if (free(s, e)) add('OSOBA', s, e, 'podpowiedz', 2)
+      }
+      if (line.trim()) { a = b; b = line }
+      at0 += line.length + 1
+    }
   }
 
   private phone(m: RegExpMatchArray, free: (s: number, e: number) => boolean, add: Add, src: Source) {
@@ -339,6 +385,8 @@ export class Detector {
       const s = toks[p[0]].s + off, e = toks[p[p.length - 1]].e + off, val = text.slice(s, e).trim()
       if (val.length < 3 || STOP_NER.has(val) || !free(s, e) || FILE_LIKE.test(val)) continue
       if (cat !== 'FIRMA' && /\d/.test(val)) continue // numer uprawnień to nie osoba
+      if (p.length === 1 && (STOP_NER.has(titled(val)) || ROLE_UP.test(titled(val)))) continue // „SKALA”, „PROJEKTOWAŁ”
+      if (val.replace(/[^\p{L}\p{N}]/gu, '').length < 3) continue
       const words = p.filter((i) => isAlpha(toks[i].text))
       if (!words.length) continue
       const propn = words.filter((i) => tag.propn(i) || (cat === 'FIRMA' && isUpper(toks[i].text) && toks[i].text.length >= 3))

@@ -19,6 +19,11 @@ Bernard Błażej Borys Cezary Dagmara Diana Dobromir Edmund Eugeniusz Eugenia Fe
 Klara Kinga Krzesimir Lech Leokadia Leonard Leopold Lucjan Ludmiła Marzanna Melania Mirela Nina Oktawia Oktawian Otylia Radosław Radomir Roksana
 Rudolf Sara Stella Teodor Teodora Tobiasz Walentyna Wit Zenobia Ziemowit Żaneta Bożydar Brygida Elwira Felicja Joachim Kalina Kryspin Lubomir Maurycy
 Miron Paulin Wawrzyniec Zyta
+Oleh Oleg Oleksandr Oleksandra Ołeksandr Serhii Serhij Sergiej Siergiej Andrii Andrij Andriy Andrej Andrei Dmytro Dmitrij Dmitry Volodymyr Wołodymyr Vladimir Yurii Jurij Yuri
+Ihor Mykola Mykoła Vitalii Witalij Vasyl Wasyl Ivan Iwan Petro Pavlo Pawło Roman Ruslan Rusłan Taras Bohdan Maksym Anatolii Anatolij Oleksii Oleksij Viktor Viktoriia Iryna Olena
+Oksana Nataliia Natalija Svitlana Switłana Tetiana Tetjana Yuliia Julija Kateryna Kateryna Liudmyla Halyna Mariia Marija Anastasiia Yevhen Jewhen Yevheniia Valentyn Valentyna
+Hans Klaus Jürgen Wolfgang Peter Thomas Michael Andreas Stefan Christian Martin Frank Markus Matthias Uwe Heinz John James William David Richard Mark Paul George Kevin Brian
+Pierre Jean Michel Philippe Laurent Marco Giovanni Giuseppe Luca Paolo Carlos José Miguel Juan Antonio Petr Pavel Jiří Tomáš Milan Zoran Goran Nguyen
 `)
 
 /** Wyrazy branżowe (forma podstawowa). „Piasek średni” na początku wiersza tabeli to nie nazwisko. */
@@ -53,4 +58,4 @@ Mail Skan Notatka Notatki Oferta Protokół Pismo Aneks Harmonogram Kosztorys Za
 `)
 
 /** Nazwy, których nigdy nie ukrywamy. */
-export const NEVER = ['Prawo budowlane', 'Eurokod', 'Polska', 'Rzeczpospolita Polska', 'Rzeczypospolitej Polskiej', 'Dz. U.', 'Dziennik Ustaw', 'Kodeks cywilny', 'Skarb Państwa', 'Autodesk', 'AutoCAD', 'Revit', 'Tekla', 'Robot Structural Analysis', 'Microsoft', 'Excel', 'Polska Norma', 'Warunki Techniczne']
+export const NEVER = ['Prawo budowlane', 'Eurokod', 'Polska', 'Rzeczpospolita Polska', 'Rzeczypospolitej Polskiej', 'Dz. U.', 'Dziennik Ustaw', 'Kodeks cywilny', 'Skarb Państwa', 'Autodesk', 'AutoCAD', 'Revit', 'Tekla', 'Robot Structural Analysis', 'Microsoft', 'Excel', 'Polska Norma', 'Warunki Techniczne', 'KNR', 'KNNR', 'STWiORB', 'BIOZ', 'MPZP', 'PZT', 'Kopia Mapy', 'IARP', 'PIIB']

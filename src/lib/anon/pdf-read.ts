@@ -4,7 +4,7 @@
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
 
 export type Box = [number, number, number, number] // x0, y0, x1, y1 w punktach, od lewego górnego rogu widocznej strony
-export interface PageText { w: number; h: number; text: string; boxes: (Box | null)[]; ocr: boolean; px?: number }
+export interface PageText { w: number; h: number; text: string; boxes: (Box | null)[]; ocr: boolean; px?: number; soft?: Box[] } // soft: wyrazy, których OCR jest niepewny. Często to podpis wzięty za litery
 export interface OcrChar { t: string; b: Box }
 /** strona: zwykły układ, akapity i tabele. rozrzucone: pojedyncze napisy, np. na rysunku. Tam szukanie akapitów trwa dziesięć razy dłużej i gubi napisy. */
 export type OcrMode = 'strona' | 'rozrzucone'
@@ -174,14 +174,15 @@ export function needsOcr(t: PageText & { bad: number }, f: PageInfo): boolean {
 
 /** Kawałek strony do przeczytania. turn: obrócony o 90 stopni, czyli napisy pionowe. */
 interface Tile { box: Box; dpi: number; mode: OcrMode; turn: boolean }
+const NONE = new Uint8Array(0)
 const LAP = 40 // kawałki zachodzą na siebie, żeby żaden wyraz nie został przecięty w obu
-/** Kartkę A4 czytamy w całości. Większy arkusz to zwykle rysunek: tabliczka i uwagi leżą przy prawej krawędzi (PN-EN ISO 7200),
- *  więc ten pas czytamy dokładnie, a resztę szybciej, jako pojedyncze napisy. */
+/** Kartkę A4 czytamy w całości. Większy arkusz to zwykle rysunek: tabliczka leży w prawym dolnym rogu (PN-EN ISO 5457),
+ *  uwagi nad nią, a czasem tabliczka zajmuje całą szerokość u dołu. Te dwa pasy czytamy dokładnie, a resztę szybciej, jako pojedyncze napisy. */
 export function tiles(w: number, h: number): Tile[] {
   if (w * h < 7.5e5) return [{ box: [0, 0, w, h], dpi: OCR_DPI, mode: 'strona', turn: false }]
   const x = Math.max(0, w - Math.max(560, Math.min(640, w * 0.4))), out: Tile[] = [], step = 1250
   for (let y = 0; y < h; y += step) out.push({ box: [x, Math.max(0, y - LAP), w, Math.min(h, y + step + LAP)], dpi: OCR_DPI, mode: 'strona', turn: false })
-  if (x > 60) out.push({ box: [0, 0, Math.min(w, x + LAP), h], dpi: 200, mode: 'rozrzucone', turn: false }, { box: [0, 0, Math.min(90, x), h], dpi: 250, mode: 'rozrzucone', turn: true })
+  if (x > 60) out.push({ box: [0, Math.max(0, h - 200), Math.min(w, x + LAP), h], dpi: OCR_DPI, mode: 'strona', turn: false }, { box: [0, 0, Math.min(w, x + LAP), h], dpi: 200, mode: 'rozrzucone', turn: false }, { box: [0, 0, Math.min(90, x), h], dpi: 250, mode: 'rozrzucone', turn: true })
   out.push({ box: [x, 0, w, h], dpi: 200, mode: 'rozrzucone', turn: true })
   return out
 }
@@ -193,12 +194,17 @@ function turned(g: Shot): Shot {
 }
 
 /** Czyta stronę z obrazu i dokłada tekst tam, gdzie PDF nie ma własnego. `shot` daje obraz kawałka strony, przy drugim czytaniu już zamalowany. */
-export async function addOcr(t: PageText & { bad: number }, shot: (box: Box, dpi: number) => Shot, ocr: Ocr, signal?: AbortSignal): Promise<PageText> {
+export async function addOcr(t: PageText & { bad: number }, shot: (box: Box, dpi: number) => Shot, ocr: Ocr, signal?: AbortSignal, par = 1): Promise<PageText> {
   const base = garbled(t.text, t.bad) ? { text: '', boxes: [] as (Box | null)[] } : t
-  const own = base.boxes.filter((b): b is Box => !!b), chars: string[] = base.text ? [...base.text.split(''), '\n'] : [], boxes = base.text ? [...base.boxes, null] : []
-  for (const { box, dpi, mode, turn } of tiles(t.w, t.h)) {
-    const g = shot(box, dpi), img = turn ? turned(g) : g, fresh: Box[] = []
-    for (const line of await ocr(img.px, img.w, img.h, mode, signal)) {
+  const own = base.boxes.filter((b): b is Box => !!b), chars: string[] = base.text ? [...base.text.split(''), '\n'] : [], boxes = base.text ? [...base.boxes, null] : [], seen: { wb: Box; tall: number; conf: number; n: number }[] = []
+  // par: ile kawałków czytać naraz. Przy wielu stronach naraz idą strony, przy jednej dużej jej kawałki.
+  const parts = tiles(t.w, t.h), read: { g: Shot; lines: OcrWord[][] }[] = [], left = parts.map((_, i) => i)
+  await Promise.all(Array.from({ length: Math.min(par, parts.length) }, async () => {
+    for (let i = left.shift(); i !== undefined; i = left.shift()) { const { box, dpi, mode, turn } = parts[i], g = shot(box, dpi), img = turn ? turned(g) : g, lines = await ocr(img.px, img.w, img.h, mode, signal); read[i] = { g: { ...g, px: NONE }, lines } }
+  }))
+  for (const [i, { box, turn }] of parts.entries()) {
+    const { g, lines } = read[i], fresh: Box[] = []
+    for (const line of lines) {
       let prev: Box | null = null
       for (const { chars: word, conf } of line) {
         if (!word.length || (turn && (conf < 60 || word.length < 2))) continue // przy obróconym obrazie poziome kreski udają litery
@@ -213,10 +219,27 @@ export async function addOcr(t: PageText & { bad: number }, shot: (box: Box, dpi
         // każda litera dostaje prostokąt całego wyrazu: pojedyncze litery OCR obrysowuje niedokładnie i skrajna cyfra mogłaby wystawać
         for (const c of word) for (const u of c.t.split('')) { chars.push(u); boxes.push(wb) }
         prev = wb; fresh.push(wb)
+        const tall = turn ? wb[2] - wb[0] : wb[3] - wb[1]; seen.push({ wb, tall, conf, n: word.map((c) => c.t).join('').replace(/[^\p{L}\p{N}]/gu, '').length })
       }
       if (prev) { chars.push('\n'); boxes.push(null) }
     }
     own.push(...fresh)
   }
-  return { w: t.w, h: t.h, text: chars.join(''), boxes, ocr: true }
+  // „wyraz” wyższy od reszty tekstu i przeczytany niepewnie to zwykle podpis lub logo wzięte za litery
+  const mid = seen.map((x) => x.tall).sort((a, b) => a - b)[seen.length >> 1] ?? 0
+  const soft = seen.filter((x) => (x.conf < 50 && (x.tall > 1.3 * mid || t.w * t.h > 7.5e5)) || (x.n < 2 && x.conf < 85 && x.tall > 1.3 * mid) || (x.tall > 1.8 * mid && (x.conf < 70 || (x.n <= 3 && x.conf < 90)))).map((x) => x.wb)
+  return { w: t.w, h: t.h, text: chars.join(''), boxes, ocr: true, soft }
+}
+
+/** Szybki rzut oka na plik przed startem: ile stron, ile z nich to skany. Długi dokument sprawdzamy wyrywkowo. */
+export interface Peek { pages: number; scans: number; big: number }
+export function peek(pdf: Pdf): Peek {
+  const n = pdf.pages, step = Math.max(1, n / 16), hit = [0, 0]
+  let seen = 0
+  for (let x = 0; Math.floor(x) < n; x += step) {
+    const i = Math.floor(x), t = pdf.text(i); seen++
+    if (needsOcr(t, pdf.info(i))) hit[t.w * t.h > 7.5e5 ? 1 : 0]++
+  }
+  const [scans, big] = hit.map((h) => Math.round((h / Math.max(1, seen)) * n))
+  return { pages: n, scans, big }
 }

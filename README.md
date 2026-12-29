@@ -40,7 +40,7 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 
 ## Anonimizator
 
-Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, które tego nie wymagają, wskaż folder na kopie, „Rozpocznij”, przejrzyj znalezione dane, zasłoń prostokątem podpisy i pieczątki, „Zapisz i sprawdź”, pobierz klucz, a potem „Przekaż Claude” albo „Dodaj do Dokumentów”.
+Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, które tego nie wymagają, wskaż folder na kopie, „Rozpocznij”, przejrzyj znalezione dane i zasłony na logo, podpisach i pieczątkach, brakujące zasłoń prostokątem, „Zapisz i sprawdź”, pobierz klucz, a potem „Przekaż Claude” albo „Dodaj do Dokumentów”.
 
 **Dlaczego oryginał nie wychodzi z komputera?** Zwykle strona wysyła plik na serwer i tam coś się z nim dzieje. Tu jest odwrotnie: to program przyjeżdża do pliku. Przeglądarka pobiera raz około 25 MB (model języka, czytnik PDF, czytnik skanów) i dalej liczy sama. Kod jest w `src/lib/anon/`:
 
@@ -50,6 +50,7 @@ Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, któr
 | `nlp.ts` | model języka polskiego: rozpoznaje osoby, firmy i miejscowości z sensu zdania |
 | `registry.ts` | pilnuje, żeby „Kowalski” i „Kowalskiemu” dostali ten sam znacznik, np. `[OSOBA_1]` |
 | `pdf-read.ts`, `ocr.ts`, `word.ts`, `mail.ts` | odczyt plików, także skanów. Czytnik skanów ma limit czasu na stronę: strona, której nie odczyta, jest w całości zasłaniana, a reszta idzie dalej |
+| `ink.ts` | logo, podpisy i pieczątki: szuka na stronie kształtów, które nie są tekstem ani linią tabeli |
 | `pdf-write.ts` | nowy PDF: strona jest obrazem z czarnymi polami, więc pod czernią nie ma już tekstu |
 | `dxf-file.ts`, `dxf-view.ts` | rysunki DXF: podmienia same wartości, a współrzędne, kolory i układ przepisuje znak w znak |
 | `kinds.ts`, `folder.ts` | obsługiwane formaty, wczytanie całego folderu, zapis kopii we wskazanym folderze |
@@ -60,11 +61,13 @@ Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, któr
 O czym pamiętać:
 
 - Model myli się mniej więcej co szóstą nazwę (skuteczność 83% według autorów). Reguły i kontrola łapią większość reszty, ale przegląd przed zapisem jest konieczny.
-- Podpisów, pieczątek, logo i zdjęć program nie czyta. Zasłoń je prostokątem (zasłonę da się powtórzyć na wszystkich stronach jednym kliknięciem) albo zaznacz „Usuń obrazy”.
+- **Logo, podpisy i pieczątki** program rozpoznaje po kształcie i miejscu, nie po treści. Rysuje stronę, wymazuje z niej przeczytane wyrazy i linie tabel, a to, co zostało, ocenia: czy leży przy nazwisku albo słowie „podpis”, w nagłówku, w tabliczce rysunkowej, czy powtarza się na wielu stronach. Zasłonę zdejmujesz kliknięciem, także na wszystkich stronach naraz. Zwykłe zdjęcia i szkice zostają widoczne. Potrafi się pomylić w obie strony: blada, szara pieczątka może zostać, a mały szkic zniknąć.
+- W Wordzie znikają obrazy z nagłówka i stopki oraz małe obrazy z treści. Większe zostają, a program o nich uprzedza.
+- **Czas.** Przed startem program zagląda do każdego PDF i liczy strony oraz skany. Skan trwa wielokrotnie dłużej niż strona z tekstem, bo trzeba go przeczytać z obrazu, i to dwa razy: drugi raz już po zaczernieniu. Po każdej paczce szacunek dopasowuje się do szybkości Twojego komputera.
 - Duże arkusze program czyta kawałkami: pas z tabliczką przy prawej krawędzi dokładnie, resztę szybciej, jako pojedyncze napisy, a osobno napisy pionowe.
 - To pseudonimizacja (art. 4 pkt 5 RODO), a nie anonimizacja. Dla Ciebie, bo masz klucz i oryginały, pliki nadal zawierają dane osobowe (motyw 26 RODO) i obowiązki z RODO nie znikają. Jak patrzeć na odbiorcę bez klucza, wyjaśnia wyrok TSUE C-413/23 P z 4 września 2025 r.
 - **Rysunki.** DWG zamień na DXF w ODA File Converter (typ wyniku: 2018 ASCII DXF). DXF to zwykły tekst: na przemian numer („kod”) i wartość, np. `8` i nazwa warstwy, `1` i treść napisu. Dane siedzą w nim nie tylko w napisach, ale też w atrybutach tabliczki, nazwach warstw, bloków i arkuszy, we właściwościach pliku, ścieżkach do podkładów i w danych dopisanych przez nakładki. Program czyści wszystkie te miejsca, a miniaturę, wklejone tabele Excela i obiekty nakładek usuwa w całości.
-- Rysunek po zmianie ma tę samą geometrię i układ, ale nazwy warstw i bloków z nazwiskiem lub firmą dostają znaczniki. Logo i podpis narysowane kreskami zasłoń prostokątem: w DXF to, co pod nim leży, znika z pliku. Kreska musi leżeć w nim w całości. Obrazy, podkłady PDF i odnośniki do innych rysunków to osobne pliki, ich treści DXF nie zawiera.
+- Rysunek po zmianie ma tę samą geometrię i układ, ale nazwy warstw i bloków z nazwiskiem lub firmą dostają znaczniki. W DXF logo i podpis narysowane kreskami zasłoń prostokątem ręcznie: to, co pod nim leży, znika z pliku. Kreska musi leżeć w nim w całości. Obrazy, podkłady PDF i odnośniki do innych rysunków to osobne pliki, ich treści DXF nie zawiera.
 - Nie obsługuje .doc, .xlsx, .msg i samych zdjęć. Taki plik wydrukuj do PDF albo zapisz jako .docx lub .eml.
 - Kopie trafiają do folderu, który wskażesz, w nowym podfolderze `anonimizacja_<data>`, więc oryginałów nic nie nadpisze. Potrafią to Chrome i Edge na komputerze. W innych przeglądarkach pobierasz paczkę ZIP. Strona zna tylko nazwę folderu, pełnej ścieżki przeglądarka jej nie podaje.
 - „Nowa paczka” i zamknięcie karty kasują wszystko z pamięci przeglądarki. Słowniki zostają na urządzeniu.

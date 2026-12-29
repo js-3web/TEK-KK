@@ -34,7 +34,8 @@ export function pageRuns(p: PageText, reg: Registry, masks: Box[]): { runs: Run[
   // dwa znaczniki w jednym wyrazie skanu („Nowak-Wiśniewska”): dzielimy pole, żeby napisy się nie nałożyły
   const tk = runs.filter((r) => r.token && r.box)
   for (let i = 1; i < tk.length; i++) { const [a, b] = [tk[i - 1].box!, tk[i].box!]; if (b[0] < a[2] && b[0] >= a[0] && Math.abs(a[1] - b[1]) < 1) { const mid = (a[0] + Math.max(a[2], b[2])) / 2; tk[i - 1].box = [a[0], a[1], mid, a[3]]; tk[i].box = [mid, b[1], Math.max(a[2], b[2]), b[3]] } }
-  for (const m of masks) runs.push({ t: '\n', box: null }, { t: HIDDEN, box: m, token: true })
+  // pod zasłoną leży już znacznik, np. [OSOBA_1] na pieczątce: on mówi więcej, więc drugiego napisu na obrazie nie dajemy
+  for (const m of masks) runs.push({ t: '\n', box: null }, { t: HIDDEN, box: runs.some((r) => r.token && r.box && inside(r.box, m)) ? null : m, token: true })
   return { runs, black, n: spans.length, lost }
 }
 export const runsText = (r: Run[]) => r.map((x) => x.t).join('')
