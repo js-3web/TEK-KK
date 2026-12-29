@@ -6,7 +6,8 @@ import type { Registry } from './registry'
 
 /** weak: nazwy techniczne, w których szukamy tylko regułami (model językowy widziałby tam same firmy). */
 export interface Segment { label: string; text: string; page?: number; ocr?: boolean; weak?: boolean }
-export interface Read { segments: Segment[]; warnings: string[] }
+/** pics: ile obrazów wygląda na logo, podpis albo pieczątkę. */
+export interface Read { segments: Segment[]; warnings: string[]; pics: number }
 
 const LABELS: [RegExp, string][] = [
   [/^word\/document\.xml$/, 'Treść'], [/^word\/header\d*\.xml$/, 'Nagłówek'], [/^word\/footer\d*\.xml$/, 'Stopka'], [/^word\/(foot|end)notes\.xml$/, 'Przypisy'],
@@ -105,10 +106,27 @@ export function readDocx(buf: ArrayBuffer): Read {
   for (const n of all.filter((x) => META.test(x))) put('Metadane (zostaną usunięte)', parse(read(zip, n), true).groups.map((g) => g[0].text).filter((t) => /\p{L}{3}/u.test(t) && !/^(Microsoft|Normal|en-US|pl-PL)/.test(t)))
   const media = all.filter((n) => n.startsWith('word/media/')).length, emb = all.filter((n) => /^word\/(embeddings|activeX)\//.test(n)).length, alt = all.filter(isForeign).length
   if (changes) warnings.push('Dokument ma śledzone zmiany. Usunięty tekst nie trafi do kopii.')
-  if (media) warnings.push(`Dokument zawiera obrazy (${media}). Program ich nie czyta, a mogą to być podpisy, pieczątki albo zrzuty ekranu.`)
+  const pics = idPics(zip).size
+  if (media > pics) warnings.push(`Dokument zawiera obrazy większe niż logo albo podpis (${media - pics}). Program ich nie czyta, więc sprawdź w Wordzie, czy nie ma na nich danych, albo zaznacz przy zapisie „Usuń też wszystkie pozostałe obrazy”.`)
   if (emb) warnings.push(`Osadzone obiekty, np. arkusz Excela (${emb}), zostaną usunięte. Zostanie tylko ich obrazek.`)
   if (alt) warnings.push(`Wklejone w całości inne dokumenty (${alt}) zostaną usunięte, bo program nie umie ich przeczytać.`)
-  return { segments: [...by].map(([label, t]) => ({ label, text: t.join('\n') })), warnings }
+  return { segments: [...by].map(([label, t]) => ({ label, text: t.join('\n') })), warnings, pics }
+}
+/** Obrazy, które zwykle są logo, podpisem albo pieczątką: wszystkie z nagłówka i stopki oraz małe obrazy z treści. */
+function idPics(zip: PizZip): Set<string> {
+  const out = new Set<string>()
+  for (const f of names(zip)) {
+    const m = /^word\/(document|header\d*|footer\d*)\.xml$/.exec(f), rels = `word/_rels/${m?.[1]}.xml.rels`
+    if (!m || !zip.files[rels]) continue
+    const at = new Map((read(zip, rels).match(RELS) ?? []).filter((t) => /media\//.test(rel(t, 'Target'))).map((t) => [rel(t, 'Id'), rel(t, 'Target').replace(/^\//, '').replace(/^(?!word\/)/, 'word/')]))
+    if (m[1] !== 'document') { for (const p of at.values()) out.add(p); continue }
+    for (const [box] of read(zip, f).matchAll(/<w:(drawing|pict|object)[\s>][\s\S]*?<\/w:\1>/g)) {
+      const e = /<wp:extent\s[^>]*>/.exec(box)?.[0], css = (n: string) => { const q = new RegExp(`[";\\s]${n}:([\\d.]+)(pt|in|cm|mm)?`).exec(box); return q ? +q[1] * ({ in: 72, cm: 28.35, mm: 2.835 }[q[2] ?? ''] ?? 1) : Infinity }
+      const w = e ? +rel(e, 'cx') / 12700 : css('width'), h = e ? +rel(e, 'cy') / 12700 : css('height')
+      if (w <= 300 && h <= 200 && w * h <= 25_000) for (const [, id] of box.matchAll(/\br:(?:embed|id|link)="([^"]+)"/g)) if (at.has(id)) out.add(at.get(id)!)
+    }
+  }
+  return out
 }
 /** Pliki w środku .docx, których nie umiemy przeczytać, więc nie mogą przejść do wyniku. */
 const isForeign = (n: string) => n.startsWith('word/') && !/\.(xml|rels|png|jpe?g|gif|bmp|tiff?|emf|wmf|svg|wdp|odttf|fntdata)$/i.test(n) && !/^word\/(embeddings|activeX)\//.test(n)
@@ -122,11 +140,13 @@ const applyEdits = (s: string, ed: Edit[]) => {
   return out + s.slice(last)
 }
 
-export function writeDocx(buf: ArrayBuffer, reg: Registry, noImages: boolean): { data: Uint8Array; n: number; issues: string[] } {
+export function writeDocx(buf: ArrayBuffer, reg: Registry, noImages: boolean, noLogo = false): { data: Uint8Array; n: number; issues: string[] } {
   const zip = openZip(buf), issues: string[] = []
   let n = 0
   const rep = (t: string) => { const r = reg.replace(t); n += r.n; return r.n ? r.text : null }
-  if (noImages) for (const f of names(zip).filter((x) => /\/media\//.test(x))) zip.remove(f)
+  const drop = new Set(noImages ? names(zip).filter((x) => /\/media\//.test(x)) : noLogo ? idPics(zip) : [])
+  for (const f of drop) zip.remove(f)
+  const cut = drop.size > 0
   for (const f of names(zip)) {
     if (/^word\/(embeddings|activeX)\//.test(f) && !f.endsWith('.rels') && !f.endsWith('.xml')) { zip.file(f, new Uint8Array(0)); continue }
     if (isForeign(f)) { zip.file(f, new Uint8Array(0)); continue }
@@ -134,7 +154,7 @@ export function writeDocx(buf: ArrayBuffer, reg: Registry, noImages: boolean): {
     if (!/\.(xml|rels)$/.test(f)) continue
     const xml = read(zip, f)
     let out = xml
-    if (f === '[Content_Types].xml') { if (noImages && !/Extension="png"/i.test(xml)) out = xml.replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>') }
+    if (f === '[Content_Types].xml') { if (cut && !/Extension="png"/i.test(xml)) out = xml.replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>') }
     else if (META.test(f)) { // zostawiamy tylko liczniki i daty
       out = stripMeta(xml, f.includes('custom'))
     } else if (f.endsWith('.rels')) {
@@ -142,12 +162,12 @@ export function writeDocx(buf: ArrayBuffer, reg: Registry, noImages: boolean): {
         const target = rel(t, 'Target'), type = rel(t, 'Type')
         if (type.endsWith('/thumbnail')) return ''
         if (rel(t, 'TargetMode') === 'External') { const r = rep(target); return r === null ? t : t.replace(/(\sTarget\s*=\s*)("[^"]*"|'[^']*')/, (_m, a) => `${a}"${enc(r)}"`) }
-        if (noImages && /media\//.test(target)) return t.replace(/(\sTarget\s*=\s*)("[^"]*"|'[^']*')/, (_m, a) => `${a}"${target.replace(/[^/]+$/, 'pusty.png')}"`)
+        if (/media\//.test(target) && drop.has(target.replace(/^\//, '').replace(/^(?!word\/)/, f.startsWith('word/glossary/') ? 'word/glossary/' : 'word/'))) return t.replace(/(\sTarget\s*=\s*)("[^"]*"|'[^']*')/, (_m, a) => `${a}"${target.replace(/[^/]+$/, 'pusty.png')}"`)
         return t
       })
     } else if (isText(f)) {
       const p = parse(xml, f.startsWith('customXml/')), ed: Edit[] = p.dels.map(([a, b]) => [a, b, ''])
-      if (noImages) for (const [a, b] of p.svg) ed.push([a, b, ''])
+      if (cut) for (const [a, b] of p.svg) ed.push([a, b, ''])
       const gone = (x: number) => p.dels.some(([a, b]) => x >= a && x < b)
       for (const x of p.attrs) {
         if (isPerson(x.name)) ed.push([x.a, x.b, 'Autor'])
@@ -158,7 +178,7 @@ export function writeDocx(buf: ArrayBuffer, reg: Registry, noImages: boolean): {
     }
     if (out !== xml) zip.file(f, u8.encode(out.replace(/^\ufeff/, '').replace(/^(<\?xml[^>]*encoding=)["']utf-16["']/i, '$1"UTF-8"')))
   }
-  if (noImages) for (const d of ['word/media/', 'word/glossary/media/']) zip.file(d + 'pusty.png', GREY_PNG)
+  if (cut) for (const d of ['word/media/', 'word/glossary/media/']) zip.file(d + 'pusty.png', GREY_PNG)
   return { data: zip.generate({ type: 'uint8array', compression: 'DEFLATE' }), n, issues }
 }
 /** Metadane zagnieżdżone (np. tytuły w app.xml): wycinamy całe elementy najwyższego poziomu spoza dozwolonej listy. */

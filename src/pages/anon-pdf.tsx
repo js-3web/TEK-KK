@@ -2,7 +2,7 @@
 // Rysujemy tylko strony blisko ekranu, dlatego dokument z setkami stron nie zapełnia pamięci.
 import { CopyCheck, Eraser, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import type { DocView, PageBox } from '../lib/anon/batch'
+import type { DocView, PageView } from '../lib/anon/batch'
 import { anon, useAnon } from '../lib/anon/client'
 import type { Box } from '../lib/anon/pdf-read'
 import { toast } from '../ui/ui'
@@ -50,7 +50,7 @@ export function PdfView({ doc, look, toggle, page, onPage, jump }: { doc: DocVie
   return <div className="an-pagebox">
     <div className="row wrap an-tools"><button className={'btn sm' + (draw ? ' pri' : '')} aria-pressed={draw} onClick={() => setDraw(!draw)}><Eraser />{draw ? 'Zakończ zasłanianie' : 'Zasłoń prostokątem'}</button>
       <button className="btn ico sm" aria-label="Pomniejsz" disabled={zoom === ZOOM[0]} onClick={() => scale(-1)}><ZoomOut /></button><span className="tiny an-zoom">{Math.round(zoom * 100)}%</span><button className="btn ico sm" aria-label="Powiększ" disabled={zoom === ZOOM.at(-1)} onClick={() => scale(1)}><ZoomIn /></button>
-      <span className="tiny muted an-hint">{draw ? 'Przeciągnij po podpisie, pieczątce albo tabliczce. Zasłonę możesz potem powtórzyć na wszystkich stronach.' : 'Kliknij zaznaczenie, żeby je ukryć albo zostawić. Ctrl i kółko myszy powiększa.'}</span></div>
+      <span className="tiny muted an-hint">{draw ? 'Przeciągnij po podpisie, pieczątce albo tabliczce. Zasłonę możesz potem powtórzyć na wszystkich stronach.' : 'Kliknij zaznaczenie albo zasłonę, żeby zmienić decyzję. Ctrl i kółko myszy powiększa.'}</span></div>
     <div ref={box} className="an-scroll" onScroll={scrolled} tabIndex={0} aria-label="Strony dokumentu">
       {doc.sizes.map(([w, h], i) => <PageBoxView key={i} doc={doc} page={i} w={w} h={h} near={near.has(i)} width={Math.max(0, width - 4) * zoom} draw={draw} look={look} toggle={toggle} />)}
     </div>
@@ -59,7 +59,7 @@ export function PdfView({ doc, look, toggle, page, onPage, jump }: { doc: DocVie
 
 function PageBoxView({ doc, page, w, h, near, width, draw, look, toggle }: { doc: DocView; page: number; w: number; h: number; near: boolean; width: number; draw: boolean; look: string; toggle: (k: string) => void }) {
   const { version } = useAnon(), cv = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null), have = useRef(0), [ready, setReady] = useState(false), [fail, setFail] = useState('')
-  const [data, setData] = useState<{ boxes: PageBox[]; masks: { box: Box; n: number }[] } | null>(null), [r, setR] = useState<Box | null>(null), from = useRef<[number, number] | null>(null)
+  const [data, setData] = useState<PageView | null>(null), [r, setR] = useState<Box | null>(null), from = useRef<[number, number] | null>(null)
   const need = Math.round(Math.min(width * Math.min(2, devicePixelRatio || 1), 6000)), done = look === 'wynik', todo = doc.todo.find((x) => x.page === page)
   useEffect(() => {
     if (!near || !need) { if (!near && have.current && cv.current) { cv.current.width = cv.current.height = 0; have.current = 0; setReady(false) } return }
@@ -77,6 +77,10 @@ function PageBoxView({ doc, page, w, h, near, width, draw, look, toggle }: { doc
   const at = (e: PointerEvent): [number, number] => { const b = wrap.current!.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * w, Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) * h] }
   const rect = (a: [number, number], b: [number, number]): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
   const css = (b: Box) => ({ left: pct(b[0], w), top: pct(b[1], h), width: pct(b[2] - b[0], w), height: pct(b[3] - b[1], h) })
+  // zasłony leżą na znalezionych danych, a propozycje pod nimi, żeby dało się kliknąć i jedno, i drugie
+  const pics = (on: boolean) => near && data?.marks.map((m, i) => (m.on !== on || (done && !on) ? null : <div key={'g' + i} className={'an-box an-gfx ' + (done ? 'out' : m.on ? 'on' : 'off')} style={css(m.box)}>{!done && <>
+        <button type="button" tabIndex={-1} className="an-pic" aria-label={m.on ? 'Odsłoń grafikę' : 'Zasłoń grafikę'} title={`${m.on ? 'Zasłonięte' : 'Propozycja'}: ${m.why}. Kliknij, żeby ${m.on ? 'odsłonić' : 'zasłonić'}`} onClick={() => !draw && run(anon.setMark(doc.id, page, i, !m.on))} />
+        {m.n > 1 && !draw && <div className={'an-mb' + (m.box[0] < w / 2 ? ' left' : '')}><button type="button" onClick={() => run(anon.setMark(doc.id, page, i, !m.on, true))}>{m.on ? <X size={14} /> : <CopyCheck size={14} />}{m.on ? 'Odsłoń' : 'Zasłoń'} na {m.n} str.</button></div>}</>}</div>))
   return <div data-page={page} style={{ width }} className="an-sheet">
     <div className="tiny muted an-no">Strona {page + 1}{todo && <b> · sprawdź: {todo.why}</b>}</div>
     <div ref={wrap} className={'an-page' + (draw ? ' draw' : '')} style={{ aspectRatio: `${w} / ${h}` }}
@@ -85,7 +89,9 @@ function PageBoxView({ doc, page, w, h, near, width, draw, look, toggle }: { doc
       onPointerUp={(e) => { if (!from.current) return; const b = rect(from.current, at(e)); from.current = null; setR(null); if (b[2] - b[0] > 3 && b[3] - b[1] > 3) run(anon.addMask(doc.id, page, b)) }} onPointerCancel={() => { from.current = null; setR(null) }}>
       <canvas ref={cv} aria-label={`Strona ${page + 1}`} />
       {!ready && <div className="an-wait muted small">{fail || 'Wczytuję stronę…'}</div>}
+      {pics(false)}
       {near && data?.boxes.map((b, i) => (done && !b.on ? null : <button key={i} type="button" tabIndex={-1} title={b.token} className={'an-box ' + (done ? 'out' : b.on ? 'on' : 'off')} style={css(b.box)} onClick={() => !draw && toggle(b.key)}>{done && <span>{b.token}</span>}</button>))}
+      {pics(true)}
       {near && data?.masks.map(({ box: b, n }, i) => { const all = whole(b, w, h); return <div key={'m' + i} className={'an-box mask' + (!done && all ? ' whole' : '')} style={css(b)}><div className="an-mb">
         {!all && doc.pages > 1 && n < 2 && <button type="button" title="Zasłoń to samo miejsce na wszystkich stronach tego rozmiaru" onClick={() => run(anon.repeatMask(doc.id, page, i))}><CopyCheck size={14} />Na wszystkich</button>}
         {!all && n > 1 && <button type="button" title="Zdejmij tę zasłonę ze wszystkich stron" onClick={() => run(anon.dropMask(doc.id, page, i, true))}><X size={14} />Ze wszystkich ({n})</button>}

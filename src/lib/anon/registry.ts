@@ -29,6 +29,8 @@ export function similar(a: string[], b: string[]): boolean {
 
 /** Mała litera bez zmiany długości tekstu, żeby pozycje znaków się nie przesunęły. */
 const lower = (s: string) => { const l = s.toLowerCase(); return l.length === s.length ? l : [...s].map((c) => (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join('') }
+/** Początek wartości, po którym szukamy jej w spisie: do trzech znaków, ale tylko do pierwszego odstępu lub kreski. */
+const start = (s: string, i: number) => { let n = 1; while (n < 3 && i + n < s.length && !/[\s-]/.test(s[i + n - 1]) && !/[\s-]/.test(s[i + n])) n++; return s.slice(i, i + n) }
 const WS = /\s/, WORD = /[\p{L}\p{N}]/u
 
 /** Sprowadza tekst do prostej postaci: skleja wyraz przeniesiony do nowego wiersza („Kowal-/ski”),
@@ -57,7 +59,7 @@ export class Registry {
   private tokens = new Map<string, string>()
   private counter = new Map<string, number>()
   private groupConf = new Map<string, number>()
-  private index: (Map<string, Entry[]> | null)[] = [null, null]
+  private index: ({ m: Map<string, Entry[]>; first: Set<string> } | null)[] = [null, null]
   private lemma: (v: string) => string
   constructor(lemma: (v: string) => string = (v) => v) {
     this.lemma = lemma
@@ -169,12 +171,13 @@ export class Registry {
   private lookup(onlyOn: boolean) {
     const k = onlyOn ? 1 : 0
     if (!this.index[k]) {
-      const m = new Map<string, Entry[]>()
+      const m = new Map<string, Entry[]>(), first = new Set<string>()
       for (const e of [...this.entries.values()].filter((x) => x.on || !onlyOn).sort((a, b) => b.value.length - a.value.length)) {
-        const c = e.pat[0].toLowerCase(), l = m.get(c)
+        const c = start(e.pat.toLowerCase(), 0), l = m.get(c)
         if (l) l.push(e); else m.set(c, [e])
+        first.add(c[0])
       }
-      this.index[k] = m
+      this.index[k] = { m, first }
     }
     return this.index[k]!
   }
@@ -192,13 +195,16 @@ export class Registry {
   /** Wszystkie wystąpienia znanych wartości, najdłuższe mają pierwszeństwo.
    *  onlyOn: tylko wartości do ukrycia. anyCase: bez wymogu wielkiej litery (nazwy plików, kontrola wyniku). */
   spans(text: string, onlyOn = false, anyCase = false): Span[] {
-    const idx = this.lookup(onlyOn), out: Span[] = []
+    const { m: idx, first } = this.lookup(onlyOn), out: Span[] = []
     if (!idx.size) return out
     const { t, at } = fold(text), low = lower(t)
     for (let i = 0; i < t.length; i++) {
-      const list = idx.get(low[i])
-      if (!list) continue
+      if (!first.has(low[i])) continue
       const inWord = i > 0 && WORD.test(t[i - 1])
+      if (inWord && WORD.test(t[i])) continue // środek wyrazu: żadna wartość się tu nie zaczyna
+      // spis ma klucze z trzech, dwóch albo jednego znaku (krótsze, gdy dalej jest odstęp lub kreska), najdłuższe wartości mają pierwszeństwo
+      const k3 = start(low, i), lists = [idx.get(k3), k3.length > 2 ? idx.get(k3.slice(0, 2)) : undefined, k3.length > 1 ? idx.get(k3[0]) : undefined].filter((x) => !!x), list = lists.length > 1 ? lists.flat().sort((a, b) => b.value.length - a.value.length) : lists[0]
+      if (!list) continue
       for (const e of list) {
         if ((e.lb && inWord) || (e.upper && !anyCase && t[i] === low[i])) continue
         const j = this.match(e, e.exact ? t : low, i)
