@@ -236,6 +236,16 @@ describe('czytnik skanów, który utknął', () => {
   })
 })
 
+describe('nazwy plików', () => {
+  it('numer z kreską, plusem albo nawiasem nie zatrzymuje zapisu i znika też z nazwy', async () => {
+    const b = await batch({ 'UM-12-BUD-2026.txt': utf('Umowa nr UM-12/BUD/2026 z dnia 1 marca 2026.'), 'b.txt': utf('Beton C30/37') })
+    for (const v of ['A+B=C/7 (x)', 'P.#1/[2]{3}|^$', 'Zak\\lad/„9”']) b.addManual(v, 'INNE')
+    const r = await b.export({ noImages: false, txt: true })
+    expect(r.state.docs.map((d) => d.out!.name)).toEqual(['[NR_DOKUMENTU_1].txt', 'b.txt'])
+    expect(r.report).not.toMatch(/UM-12/)
+  })
+})
+
 describe('lista przed startem i zapis w folderze', () => {
   it('odznaczone pliki nie mają kopii, ale są w spisie i w raporcie', async () => {
     const b = await batch({ 'Umowa Kowalski.txt': utf('Umowa: Jan Kowalski') })
