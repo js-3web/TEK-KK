@@ -53,14 +53,15 @@ Kolejność pracy: wybierz pliki albo cały folder, odznacz na liście te, któr
 | `pdf-write.ts` | nowy PDF: strona jest obrazem z czarnymi polami, więc pod czernią nie ma już tekstu |
 | `dxf-file.ts`, `dxf-view.ts` | rysunki DXF: podmienia same wartości, a współrzędne, kolory i układ przepisuje znak w znak |
 | `kinds.ts`, `folder.ts` | obsługiwane formaty, wczytanie całego folderu, zapis kopii we wskazanym folderze |
-| `batch.ts` | cała paczka oraz kontrola: czyta gotowy plik jeszcze raz i nie odda go, jeśli coś zostało |
+| `batch.ts` | cała paczka oraz kontrola: czyta gotowy plik jeszcze raz. Resztki sama zasłania i wskazuje stronę do obejrzenia, więc plik nie przepada |
 
 **Klucz** to tabela „znacznik, prawdziwa wartość”. Aplikacja go nie wysyła i nie dokłada do paczki. Bez niego nie odczytasz później, kim jest `[OSOBA_1]`. Przechowuj go z oryginałami.
 
 O czym pamiętać:
 
 - Model myli się mniej więcej co szóstą nazwę (skuteczność 83% według autorów). Reguły i kontrola łapią większość reszty, ale przegląd przed zapisem jest konieczny.
-- Podpisów, pieczątek, logo i zdjęć program nie czyta. Zasłoń je prostokątem albo zaznacz „Usuń obrazy”.
+- Podpisów, pieczątek, logo i zdjęć program nie czyta. Zasłoń je prostokątem (zasłonę da się powtórzyć na wszystkich stronach jednym kliknięciem) albo zaznacz „Usuń obrazy”.
+- Duże arkusze program czyta kawałkami: pas z tabliczką przy prawej krawędzi dokładnie, resztę szybciej, jako pojedyncze napisy, a osobno napisy pionowe.
 - To pseudonimizacja (art. 4 pkt 5 RODO), a nie anonimizacja. Dla Ciebie, bo masz klucz i oryginały, pliki nadal zawierają dane osobowe (motyw 26 RODO) i obowiązki z RODO nie znikają. Jak patrzeć na odbiorcę bez klucza, wyjaśnia wyrok TSUE C-413/23 P z 4 września 2025 r.
 - **Rysunki.** DWG zamień na DXF w ODA File Converter (typ wyniku: 2018 ASCII DXF). DXF to zwykły tekst: na przemian numer („kod”) i wartość, np. `8` i nazwa warstwy, `1` i treść napisu. Dane siedzą w nim nie tylko w napisach, ale też w atrybutach tabliczki, nazwach warstw, bloków i arkuszy, we właściwościach pliku, ścieżkach do podkładów i w danych dopisanych przez nakładki. Program czyści wszystkie te miejsca, a miniaturę, wklejone tabele Excela i obiekty nakładek usuwa w całości.
 - Rysunek po zmianie ma tę samą geometrię i układ, ale nazwy warstw i bloków z nazwiskiem lub firmą dostają znaczniki. Logo i podpis narysowane kreskami zasłoń prostokątem: w DXF to, co pod nim leży, znika z pliku. Kreska musi leżeć w nim w całości. Obrazy, podkłady PDF i odnośniki do innych rysunków to osobne pliki, ich treści DXF nie zawiera.
@@ -92,7 +93,7 @@ Klucz do podpisywania powiadomień funkcja tworzy sama przy pierwszym użyciu i 
 - **Nie przychodzą powiadomienia**: kliknij swoje nazwisko i „Wyślij próbne”. Jeśli nic się nie pojawi, sprawdź zgodę na powiadomienia dla przeglądarki w ustawieniach telefonu oraz tryb oszczędzania baterii, potem wyłącz je i włącz ponownie.
 - **Nie pamiętam hasła administratora**: panel Supabase, projekt TEK-KK, Authentication, Users, wybierz konto i ustaw nowe hasło. Hasło innej osoby zmienisz w Administracji.
 - **„Brak połączenia, czeka: 3”**: trzy zmiany są bezpieczne na urządzeniu i wyślą się same, gdy wróci internet. Nie czyść wtedy danych przeglądarki.
-- **Stara wersja po aktualizacji**: odśwież stronę.
+- **Stara wersja po aktualizacji**: numer wersji jest na dole menu (w telefonie na dole „Więcej”). Gdy na serwerze jest nowsza, aplikacja pokaże pasek „Odśwież”. Numer rośnie o jeden przy każdej publikacji: to licznik uruchomień procesu „Publikacja” na GitHubie, który `vite.config.ts` wpisuje do aplikacji i do pliku `wersja.json`. Aplikacja co kilka minut porównuje jedno z drugim.
 
 ## Dla programisty
 

@@ -82,9 +82,9 @@ describe('Anonimizator: rysunek DXF', () => {
     expect(b.dxf).toContain('510.0')
     await expect(zapisz(dxf, (x) => { x.addMask('d1', 0, [900, 900, 910, 910]) })).rejects.toThrow('nic nie ma')
   })
-  it('nie odda pliku, w którym dane zostały w nietypowym miejscu', async () => {
+  it('dane zostały w nietypowym miejscu: zamiast rysunku oddaje sam oczyszczony tekst', async () => {
     const r = await zapisz(plik(OPIS).replace('ANSI_1250', 'ANSI_1250 Jan Kowalski'))
-    expect(r.dxf).toBe(''); expect(r.doc.out?.status).toBe('BŁĄD')
+    expect(r.dxf).toBe(''); expect(r.doc.out).toMatchObject({ status: 'SPRAWDŹ', name: expect.stringMatching(/\.txt$/) }); expect(r.doc.out!.issues[0]).toMatch(/jest sam tekst/)
   })
   it('bez danych do ukrycia oddaje rysunek znak w znak', () => {
     const s = plik(text('0', 'RZUT FUNDAMENTÓW', 0, 0, 1)).replace('jkowalski', ''), x = new Batch({ nlp, pdfium: null as never })

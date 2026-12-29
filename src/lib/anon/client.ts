@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
 import { today } from '../dates'
+import { unsaved } from '../version'
 import type { Batch, InFile, Left, Result, State } from './batch'
 import type { Cat, Lists } from './detect'
 import { allow, forgetFolder, lastFolder, pickFolder, SaveError, saveTo, type Chosen, type Dir, type Saved } from './folder'
@@ -13,11 +14,15 @@ import { presetCats, type Preset } from './presets'
 export interface Pick { rel: string; file?: File; on: boolean; why: string; again: boolean }
 /** Zapis we wskazanym folderze: trwa (n z total), udany albo nieudany (err). */
 interface Disk { n: number; total: number; done: Saved | null; err: string }
-interface Store { pick: Pick[] | null; folder: Dir | null; disk: Disk | null; busy: string; done: number; total: number; since: number; moved: number; state: State | null; result: Result | null; preset: Preset; keySaved: boolean; version: number }
-const EMPTY: Store = { pick: null, folder: null, disk: null, busy: '', done: 0, total: 0, since: 0, moved: 0, state: null, result: null, preset: 'analiza', keySaved: true, version: 0 }
+interface Store { pick: Pick[] | null; folder: Dir | null; disk: Disk | null; busy: string; done: number; total: number; since: number; moved: number; state: State | null; result: Result | null; preset: Preset; keySaved: boolean; version: number; open: { doc: string; page: number } | null }
+const EMPTY: Store = { pick: null, folder: null, disk: null, busy: '', done: 0, total: 0, since: 0, moved: 0, state: null, result: null, preset: 'analiza', keySaved: true, version: 0, open: null }
 let store = EMPTY
 const subs = new Set<() => void>()
-const put = (p: Partial<Store>) => { store = { ...store, ...p }; subs.forEach((f) => f()) }
+const put = (p: Partial<Store>) => {
+  store = { ...store, ...p }
+  unsaved.text = store.state || store.busy ? 'W Anonimizatorze masz otwartą paczkę. Odświeżenie strony ją skasuje, razem z analizą i zasłonami.' : ''
+  subs.forEach((f) => f())
+}
 export const useAnon = () => useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => store)
 
 // ---------- słowniki użytkownika: tylko na tym urządzeniu ----------
@@ -91,10 +96,11 @@ export const anon = {
   setCategory: (key: string, c: Cat) => change(call('setCategory', key, c)),
   addManual: (v: string, c: Cat) => change(call('addManual', v, c)),
   addMask: (id: string, page: number, box: [number, number, number, number]) => change(call('addMask', id, page, box)),
-  dropMask: (id: string, page: number, i: number) => change(call('dropMask', id, page, i)),
+  dropMask: (id: string, page: number, i: number, all = false) => change(call('dropMask', id, page, i, all)),
+  repeatMask: (id: string, page: number, i: number) => change(call('repeatMask', id, page, i)),
   view: (id: string, seg: number) => call('view', id, seg),
   boxes: (id: string, page: number) => call('boxes', id, page),
-  image: (id: string, page: number) => call('image', id, page),
+  image: (id: string, page: number, width: number) => call('image', id, page, width),
   drawing: (id: string, space: number) => call('drawing', id, space),
   look: (id: string, space: number) => call('look', id, space),
   async export(opt: { noImages: boolean; txt: boolean }) {
@@ -118,7 +124,8 @@ export const anon = {
   interrupt: (all: boolean) => worker?.postMessage({ id: 0, m: 'interrupt', a: [all] }),
   zip: (stamp: string) => send<Uint8Array>('zip', stamp),
   keySaved: () => put({ keySaved: true }),
-  back: () => put({ result: null }),
+  /** Z wyniku z powrotem do przeglądu, od razu na wskazaną stronę. */
+  back: (doc = '', page = 0) => put({ result: null, open: doc ? { doc, page } : null }),
   reset() { stop(); wait.clear(); put({ ...EMPTY, preset: store.preset, folder: store.folder, version: store.version + 1 }) },
 }
 // Karta z niezapisanym kluczem: przeglądarka zapyta przed zamknięciem.

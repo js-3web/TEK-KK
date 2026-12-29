@@ -1,5 +1,6 @@
 // Paczka dokumentów: wczytanie, analiza, podgląd, zapis z obowiązkową kontrolą wyniku.
-// Zasada: jeśli w gotowym pliku zostało cokolwiek, co miało być ukryte, plik NIE jest oddawany.
+// Zasada: w gotowym pliku nie może zostać nic, co miało być ukryte. Gdy kontrola coś znajdzie, program zasłania to miejsce,
+// a w ostateczności całą stronę. Pliku nie odrzuca: wątpliwe strony trafiają na listę „do sprawdzenia” i można je poprawić ręcznie.
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium'
 import { parseDxf, type DxfModel } from '../dxf'
 import { CATEGORIES, Detector, INSTITUTION, LEGAL, scanMissed, upFirst, type Cat, type Finding, type Lists, type Source } from './detect'
@@ -9,8 +10,8 @@ import { extOf, KINDS, why, type Kind } from './kinds'
 import { STOP_CAP } from './lists'
 import { mailSegments, readMail, readText, type Mail } from './mail'
 import type { Nlp } from './nlp'
-import { addOcr, inside, needsOcr, OCR_DPI, Pdf, rects, type Box, type Ocr, type PageInfo, type PageText } from './pdf-read'
-import { pageRuns, paint, PdfOut, runsText, type Jpeg } from './pdf-write'
+import { addOcr, inside, needsOcr, Pdf, rects, type Box, type Ocr, type PageInfo, type PageText } from './pdf-read'
+import { HIDDEN, pageRuns, paint, PdfOut, runsText, type Jpeg, type Run } from './pdf-write'
 import { fold, Registry, similar, type Entry, type Mode, type Span } from './registry'
 import { docxText, readDocx, writeDocx, type Segment } from './word'
 
@@ -20,10 +21,14 @@ export interface InFile { rel: string; data: ArrayBuffer }
 export interface Left { rel: string; why: string; own?: boolean }
 export type Status = 'OK' | 'SPRAWDŹ' | 'BŁĄD'
 export interface Out { status: Status; name: string; n: number; issues: string[]; missed: { cat: Cat; value: string }[] }
-interface Doc { id: string; rel: string; kind: Kind; parent?: string; data: ArrayBuffer; segments: Segment[]; warnings: string[]; error: string; pages: PageText[]; infos: PageInfo[]; masks: Box[][]; mail?: Mail; dxf?: DxfFile; cuts: Cut[][]; out?: Out }
+/** Strona, którą człowiek powinien obejrzeć, i dlaczego. */
+export interface Todo { page: number; why: string }
+/** Wynik drugiego odczytu skanu: przy jakich zasłonach go zrobiono i co trzeba było dołożyć. Bez zmian nie czytamy drugi raz. */
+interface Again { key: string; extra: Box[]; bad: boolean; missed: boolean }
+interface Doc { id: string; rel: string; kind: Kind; parent?: string; data: ArrayBuffer; segments: Segment[]; warnings: string[]; error: string; pages: PageText[]; infos: PageInfo[]; masks: Box[][]; todo: Todo[]; late: Todo[]; again: (Again | undefined)[]; hand: boolean[]; mail?: Mail; dxf?: DxfFile; cuts: Cut[][]; out?: Out }
 
 export interface EntryView { key: string; value: string; cat: Cat; token: string; on: boolean; conf: number; src: Source; user: boolean | null; count: number; docs: number }
-export interface DocView { id: string; rel: string; kind: Kind; parent?: string; warnings: string[]; error: string; segments: { label: string; page?: number; ocr?: boolean }[]; pages: number; spaces?: string[]; masks: number; found: number; out?: Out }
+export interface DocView { id: string; rel: string; kind: Kind; parent?: string; warnings: string[]; error: string; segments: { label: string; page?: number; ocr?: boolean }[]; sizes: [number, number][]; todo: Todo[]; pages: number; spaces?: string[]; masks: number; found: number; out?: Out }
 export interface State { entries: EntryView[]; docs: DocView[]; skipped: Left[]; mode: Mode; catOn: Record<Cat, boolean> }
 export interface Chunk { t: string; key?: string; on?: boolean }
 /** Znaleziony fragment na rysunku: numer napisu, wiersz i znaki od-do. */
@@ -35,6 +40,7 @@ export interface Result { files: { name: string; data: Uint8Array }[]; key: stri
 const TOKEN = /\[(?:[A-Z_]+_\d+|UKRYTE)\]/g
 const blank = (s: string) => s.replace(TOKEN, (m) => ' '.repeat(m.length)) // znacznik [KWOTA_10] nie jest pozostałością liczby 10
 const COMPANYISH = /(?<![\p{L}])(biuro|firma|sekretariat|kancelaria|pracownia|studio|projekt\p{L}*|office|info|kontakt|zesp[óo]ł|dzia[łl]|sp\.|s\.a\.|group|team|support|serwis|urz[ąę]d|starostwo|gmina)(?![\p{L}])/iu
+const sameBox = (a: Box, b: Box) => a.every((x, i) => Math.abs(x - b[i]) < 0.5)
 const HALTED = 'Przerwano na Twoją prośbę'
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/(['"])[^'"]*[\\/][^'"]*\1/g, "'…'").slice(0, 200)
 /** Wiersz CSV dla Excela. Znak = lub @ na początku Excel wziąłby za formułę. */
@@ -59,7 +65,7 @@ export class Batch {
     let k = 0
     const now = new Set([...files, ...left].map((x) => x.rel)) // plik dodany drugi raz: liczy się nowa decyzja
     this.skipped = [...this.skipped.filter((x) => !now.has(x.rel)), ...left]
-    this.stopAll = false
+    this.stopAll = false; this.hide()
     for (const f of files) {
       if (this.stopAll) { this.skipped.push({ rel: f.rel, why: 'przerwano, zanim przyszła na niego kolej. Dodaj go jeszcze raz' }); continue }
       this.next(f.rel, ++k, files.length)
@@ -72,7 +78,7 @@ export class Batch {
     return this.state()
   }
   private async addFile(rel: string, data: ArrayBuffer, parent?: string) {
-    const d: Doc = { id: 'd' + (this.docs.length + 1), rel, kind: KINDS[extOf(rel)], parent, data, segments: [], warnings: [], error: '', pages: [], infos: [], masks: [], cuts: [] }
+    const d: Doc = { id: 'd' + (this.docs.length + 1), rel, kind: KINDS[extOf(rel)], parent, data, segments: [], warnings: [], error: '', pages: [], infos: [], masks: [], cuts: [], todo: [], late: [], again: [], hand: [] }
     this.docs.push(d)
     try {
       if (d.kind === 'pdf') await this.readPdf(d)
@@ -80,7 +86,7 @@ export class Batch {
       else if (d.kind === 'dxf') this.readDxf(d)
       else if (d.kind === 'eml') { d.mail = await readMail(data); d.segments = mailSegments(d.mail); d.warnings = d.mail.warnings }
       else d.segments = [{ label: 'Treść', text: readText(data) }]
-    } catch (e) { d.error = errText(e); d.pages = []; d.masks = []; d.segments = []; console.warn('Anonimizator: nie odczytano pliku', e) }
+    } catch (e) { d.error = errText(e); d.pages = []; d.masks = []; d.segments = []; d.todo = []; console.warn('Anonimizator: nie odczytano pliku', e) }
     // nazwa pliku i folderów też bywa daną osobową („Kowalski_umowa.pdf”)
     d.segments.push({ label: 'Nazwa pliku i folderów', text: rel.replace(/\.[^.]+$/, '').replace(/[_\\/›]+/g, ' / ') })
     const weak = d.segments.filter((s) => s.weak).map((s) => fold(s.text).t)
@@ -121,7 +127,7 @@ export class Batch {
       const raw: (PageText & { bad: number })[] = [], ocr: number[] = [], cad: number[] = [], blind: number[] = []
       let images = 0
       for (let i = 0; i < pdf.pages; i++) {
-        this.say(`${d.rel}: strona ${i + 1} z ${pdf.pages}`, i, pdf.pages); await this.breathe()
+        this.say(`${d.rel}: strona ${i + 1} z ${pdf.pages}`, i, pdf.pages); await this.breathe().catch(() => {})
         const t = pdf.text(i), f = pdf.info(i)
         raw.push(t); d.infos.push(f); images += f.images.length
         if (needsOcr(t, f)) (this.env.ocr ? ocr : blind).push(i)
@@ -135,16 +141,18 @@ export class Batch {
         // Za drugim razem w mniejszej rozdzielczości: szybciej i oszczędniej dla pamięci. Gdy i to zawiedzie, strona zostaje cała zasłonięta.
         for (const px of unread.length < 3 ? [undefined, 4e6] : [undefined]) {
           if (this.halt.signal.aborted) break
-          try { d.pages[i] = { ...await addOcr(raw[i], pdf.render(i, OCR_DPI, true, px), this.env.ocr!, this.halt.signal), px }; if (px) rough.push(i); break } catch (e) { console.warn(`Anonimizator: strona ${i + 1}, próba ${px ? 2 : 1}`, e) }
+          try { d.pages[i] = { ...await addOcr(raw[i], (box, dpi) => pdf.render(i, dpi, true, px, box), this.env.ocr!, this.halt.signal), px }; if (px) rough.push(i); break } catch (e) { console.warn(`Anonimizator: strona ${i + 1}, próba ${px ? 2 : 1}`, e) }
         }
         if (!d.pages[i].ocr) unread.push(i)
         done++; step()
       })
-      if (unread.length === pdf.pages) throw new Error(this.halt.signal.aborted ? HALTED : 'Nie udało się przeczytać żadnej strony tego skanu')
       d.masks = d.pages.map((p, i) => (unread.includes(i) ? [[0, 0, p.w, p.h]] : []))
       d.segments = d.pages.map((p, i) => ({ label: `Strona ${i + 1}`, text: p.text, page: i, ocr: p.ocr }))
       const meta = pdf.meta(), pl = (a: number[]) => a.slice(0, 12).map((i) => i + 1).join(', ') + (a.length > 12 ? '…' : '')
       if (meta.length) d.segments.push({ label: 'Metadane (zostaną usunięte)', text: meta.join('\n') })
+      for (const i of unread) d.todo.push({ page: i, why: 'nieprzeczytana, więc cała zasłonięta' })
+      d.pages.forEach((p, i) => { if (!unread.includes(i) && p.text.trim().length < 2) d.todo.push({ page: i, why: 'program nie znalazł na niej tekstu, więc niczego nie sprawdził' }) })
+      d.todo.sort((a, b) => a.page - b.page)
       if (unread.length) d.warnings.push(`Nie przeczytano stron: ${pl(unread.sort((a, b) => a - b))}. Program nie wie, co na nich jest, więc są w całości zasłonięte. Jeśli taka strona jest Ci potrzebna, obejrzyj ją w podglądzie, zdejmij zasłonę krzyżykiem i sam zasłoń na niej dane prostokątem.`)
       if (rough.length) d.warnings.push(`Strony ${pl(rough.sort((a, b) => a - b))} są trudne do odczytania. Udało się dopiero w niższej jakości, więc sprawdź je słowo po słowie albo zasłoń.`)
       if (ocr.length > unread.length) d.warnings.push(`Strony ${pl(ocr.filter((i) => !unread.includes(i)))} odczytano z obrazu (OCR). Program myli przy tym znaki, więc przejrzyj je szczególnie dokładnie. Podpisów odręcznych i pieczątek nie czyta: zasłoń je prostokątem na podglądzie strony.`)
@@ -152,7 +160,6 @@ export class Batch {
       if (cad.length) d.warnings.push(`Strony ${pl(cad)} wyglądają na rysunek z tekstem zamienionym na linie. Tabliczkę rysunkową sprawdź i zasłoń ręcznie.`)
       if (images && ocr.length < pdf.pages) d.warnings.push(`PDF zawiera obrazy (${images}): mogą to być podpisy, pieczątki albo logo. Zasłoń je na podglądzie strony albo zaznacz „Usuń obrazy”.`)
       if (pdf.attachments) d.warnings.push(`PDF ma załączniki w środku (${pdf.attachments}). Nie trafią do wyniku.`)
-      if (!d.pages.some((p) => p.text.trim().length >= 2)) d.error = 'W pliku nie ma tekstu, a z obrazu nic nie udało się odczytać'
     } finally { pdf.close() }
   }
   /** Wykonuje zadania po kilka naraz (tyle, ilu jest czytników OCR). */
@@ -232,7 +239,22 @@ export class Batch {
     d.masks[page].push(box)
     return this.state()
   }
-  dropMask(id: string, page: number, i: number) { const d = this.doc(id); d.masks[page].splice(i, 1); d.cuts[page]?.splice(i, 1); return this.state() }
+  /** all: zdejmij tę samą zasłonę ze wszystkich stron. */
+  dropMask(id: string, page: number, i: number, all = false) {
+    const d = this.doc(id), box = d.masks[page][i], p = d.pages[page]
+    if (!box) return this.state() // podwójne kliknięcie: zasłony już nie ma
+    if (p && box[0] <= 0 && box[1] <= 0 && box[2] >= p.w && box[3] >= p.h) d.hand[page] = true // człowiek obejrzał stronę i zdjął pełną zasłonę: jego decyzja jest ostateczna
+    d.masks[page].splice(i, 1); d.cuts[page]?.splice(i, 1)
+    if (all && !d.dxf) d.masks = d.masks.map((l) => l.filter((b) => !sameBox(b, box)))
+    return this.state()
+  }
+  /** Ta sama zasłona na wszystkich stronach tego samego rozmiaru: logo w nagłówku, tabliczka rysunkowa. */
+  repeatMask(id: string, page: number, i: number) {
+    const d = this.doc(id), box = d.masks[page][i], { w, h } = d.pages[page]
+    if (!box) return this.state()
+    d.pages.forEach((p, k) => { if (Math.abs(p.w - w) < 4 && Math.abs(p.h - h) < 4 && !d.masks[k].some((b) => sameBox(b, box))) d.masks[k].push([...box]) })
+    return this.state()
+  }
 
   // ---------- podgląd ----------
   state(): State {
@@ -241,7 +263,7 @@ export class Batch {
       mode: r.mode, catOn: { ...r.catOn }, skipped: this.skipped,
       entries: [...r.entries.values()].map((e) => ({ key: e.key, value: e.value, cat: e.cat, token: r.token(e), on: e.on, conf: r.effConf(e), src: e.src, user: e.user, count: e.count, docs: e.docs.size })),
       docs: this.docs.map((d) => ({
-        id: d.id, rel: d.rel, kind: d.kind, parent: d.parent, warnings: d.warnings, error: d.error, pages: d.pages.length, spaces: d.dxf?.spaces.map((s) => s.label), masks: d.masks.reduce((a, m) => a + m.length, 0), out: d.out,
+        id: d.id, rel: d.rel, kind: d.kind, parent: d.parent, warnings: d.warnings, error: d.error, pages: d.pages.length, spaces: d.dxf?.spaces.map((s) => s.label), masks: d.masks.reduce((a, m) => a + m.length, 0), out: d.out, sizes: d.pages.map((p): [number, number] => [p.w, p.h]), todo: [...d.todo, ...d.late.filter((x) => !d.todo.some((y) => y.page === x.page))].sort((a, b) => a.page - b.page),
         segments: d.segments.map((s) => ({ label: s.label, page: s.page, ocr: s.ocr })), found: [...r.entries.values()].filter((e) => e.on && e.docs.has(d.id)).length,
       })),
     }
@@ -259,9 +281,9 @@ export class Batch {
     if (last < s.text.length) out.push({ t: s.text.slice(last) })
     return out
   }
-  boxes(id: string, page: number): { boxes: PageBox[]; masks: Box[] } {
+  boxes(id: string, page: number): { boxes: PageBox[]; masks: { box: Box; n: number }[] } {
     const d = this.doc(id), p = d.pages[page]
-    return { masks: d.masks[page] ?? [], boxes: this.marks(p.text).flatMap(([s, e, x]) => rects(p, s, e).map((box) => ({ box, key: x.key, on: x.on, token: this.reg.token(x) }))) }
+    return { masks: (d.masks[page] ?? []).map((box) => ({ box, n: d.masks.filter((l) => l.some((b) => sameBox(b, box))).length })), boxes: this.marks(p.text).flatMap(([s, e, x]) => rects(p, s, e).map((box) => ({ box, key: x.key, on: x.on, token: this.reg.token(x) }))) }
   }
   private drawn: { key: string; m: DxfModel } | null = null
   /** Rysunek (model albo arkusz) do narysowania na ekranie. */
@@ -286,9 +308,13 @@ export class Batch {
     return { marks, texts, masks: d.masks[space], cut: [...cut.ents, ...cut.blank] }
   }
   private cut = (d: Doc): Cut => ({ ents: new Set(d.cuts.flat().flatMap((c) => [...c.ents])), blank: new Set(d.cuts.flat().flatMap((c) => [...c.blank])) })
-  async image(id: string, page: number): Promise<{ px: Uint8Array; w: number; h: number; pw: number; ph: number }> {
-    const d = this.doc(id), pdf = new Pdf(await this.env.pdfium(), d.data)
-    try { const r = pdf.render(page, 144, false, 4e6); return { px: r.px, w: r.w, h: r.h, pw: d.pages[page].w, ph: d.pages[page].h } } finally { pdf.close() }
+  private shown: { id: string; pdf: Pdf } | null = null
+  private hide() { this.shown?.pdf.close(); this.shown = null }
+  /** Obraz strony o podanej szerokości w pikselach. Plik zostaje otwarty, żeby przewijanie długiego dokumentu nie czytało go za każdym razem od nowa. */
+  async image(id: string, page: number, width: number): Promise<{ px: Uint8Array; w: number; h: number }> {
+    if (this.shown?.id !== id) { this.hide(); this.shown = { id, pdf: new Pdf(await this.env.pdfium(), this.doc(id).data) } }
+    const { px, w, h } = this.shown.pdf.render(page, (72 * width) / this.doc(id).pages[page].w, false, 16e6)
+    return { px, w, h }
   }
   /** Tekst strony pod narysowanym prostokątem, żeby można było od razu zaproponować go do ukrycia wszędzie. */
   textAt(id: string, page: number, box: Box): string {
@@ -309,7 +335,7 @@ export class Batch {
   async export(opt: { noImages: boolean; txt: boolean }): Promise<Result> {
     const files: Result['files'] = [], used = new Set<string>()
     let k = 0
-    this.stopAll = false
+    this.stopAll = false; this.hide()
     for (const d of this.docs) {
       this.next(d.rel, ++k, this.docs.length)
       d.out = undefined
@@ -322,96 +348,136 @@ export class Batch {
   }
   private async exportDoc(d: Doc, opt: { noImages: boolean; txt: boolean }, used: Set<string>): Promise<Result['files']> {
     const parts = d.rel.split(' › '), base = this.rename(parts[0]).replace(/\.[^./]+$/, '')
-    const stem = parts.length > 1 ? `${base}__zal_${parts.slice(1).map((x) => this.rename(x).replace(/\.[^./]+$/, '').replace(/\//g, '_')).join('__')}` : base
+    const stem = this.clean(parts.length > 1 ? `${base}__zal_${parts.slice(1).map((x) => this.rename(x).replace(/\.[^./]+$/, '').replace(/\//g, '_')).join('__')}` : base, '_', true)
     const ext = d.kind === 'pdf' ? '.pdf' : d.kind === 'docx' ? '.docx' : d.kind === 'dxf' ? '.dxf' : '.txt'
     let name = stem
     for (let k = 2; used.has(name.toLowerCase()); k++) name = `${stem}_${k}`
     used.add(name.toLowerCase())
 
-    const issues: string[] = [], out: Result['files'] = [], rep = (t: string) => this.reg.replace(t)
+    const issues: string[] = [], out: Result['files'] = [], put = (file: string, data: Uint8Array | string) => out.push({ name: file, data: typeof data === 'string' ? new TextEncoder().encode(data) : data })
+    const plain = () => d.segments.filter((s) => !s.weak && !/^(Metadane|Właściwości|Nazwa pliku|Autorzy)/.test(s.label)).map((s) => `=== ${s.label} ===\n${this.reg.replace(s.text).text}`).join('\n\n')
+    const left = (sp: Span[]) => { const t = [...new Set(sp.map(([, , e]) => this.reg.token(e)))]; return t.slice(0, 8).join(', ') + (t.length > 8 ? '…' : '') }
+    /** Sam tekst zamiast pliku w oryginalnym formacie: ostatnia deska ratunku, żeby dokument nie przepadł. */
+    const only = (why: string) => { out.length = 0; issues.unshift(`${why} Dlatego w kopii jest sam tekst (.txt), bez układu i obrazów.`); put(`${name}.txt`, plain()) }
     let n = 0, check = ''
-    let left: Span[] = []
-    if (d.kind === 'pdf') {
-      const r = await this.exportPdf(d, opt.noImages, issues)
-      n = r.n; left = r.left; check = r.text
-      out.push({ name: name + ext, data: r.data })
-      if (opt.txt) out.push({ name: `${name} (tekst).txt`, data: new TextEncoder().encode(r.pages.map((t, i) => `=== Strona ${i + 1} ===\n${t}`).join('\n\n')) })
-    } else if (d.kind === 'docx') {
-      const r = writeDocx(d.data, this.reg, opt.noImages)
-      n = r.n; issues.push(...r.issues); check = docxText(r.data)
-      out.push({ name: name + ext, data: r.data })
-      if (opt.txt) out.push({ name: `${name} (tekst).txt`, data: new TextEncoder().encode(d.segments.filter((s) => !/^(Metadane|Nazwa pliku|Autorzy)/.test(s.label)).map((s) => `=== ${s.label} ===\n${rep(s.text).text}`).join('\n\n')) })
-    } else if (d.dxf) {
-      const r = d.dxf.write(this.reg, this.cut(d)), back = new DxfFile(r.data.buffer as ArrayBuffer) // gotowy plik czytamy od nowa, tak jak zrobi to CAD
-      n = r.n + d.masks.flat().length; left = back.left(this.reg, blank); check = back.segments.map((s) => s.text).join('\n\n')
-      out.push({ name: name + ext, data: r.data })
-      if (opt.txt) out.push({ name: `${name} (tekst).txt`, data: new TextEncoder().encode(back.segments.filter((s) => s.parts).map((s) => `=== ${s.label} ===\n${s.text}`).join('\n\n')) })
-    } else {
-      const src = d.mail ? `${d.mail.head}\n\n${d.mail.body}` : d.segments[0].text, r = rep(src)
-      n = r.n
-      const att = this.docs.filter((x) => x.parent === d.id).map((x) => '- ' + this.rename(x.rel.split(' › ').at(-1)!))
-      out.push({ name: name + ext, data: new TextEncoder().encode(r.text + (att.length ? `\n\nZałączniki (osobne pliki):\n${att.join('\n')}` : '')) })
-    }
+    d.late = []
+    try {
+      if (d.kind === 'pdf') {
+        const r = await this.exportPdf(d, opt.noImages, issues)
+        n = r.n; check = r.text; put(name + ext, r.data)
+        if (opt.txt) put(`${name} (tekst).txt`, r.pages.map((t, i) => `=== Strona ${i + 1} ===\n${t}`).join('\n\n'))
+      } else if (d.kind === 'docx') {
+        let r = writeDocx(d.data, this.reg, opt.noImages), sp: Span[] = []
+        n = r.n; issues.push(...r.issues)
+        for (let k = 0; k < 3; k++) { check = docxText(r.data); sp = this.reg.spans(blank(check), true); if (!sp.length) break; r = writeDocx(r.data.buffer as ArrayBuffer, this.reg, opt.noImages) }
+        if (sp.length) only(`Pliku Worda nie udało się oczyścić do końca, zostawało w nim: ${left(sp)}.`)
+        else { put(name + ext, r.data); if (opt.txt) put(`${name} (tekst).txt`, plain()) }
+      } else if (d.dxf) {
+        const r = d.dxf.write(this.reg, this.cut(d)), back = new DxfFile(r.data.buffer as ArrayBuffer), sp = back.left(this.reg, blank) // gotowy plik czytamy od nowa, tak jak zrobi to CAD
+        n = r.n + d.masks.flat().length; check = back.segments.map((s) => s.text).join('\n\n')
+        const again = sp.length || this.reg.spans(blank(check), true).length ? back.write(this.reg) : null, last = again ? new DxfFile(again.data.buffer as ArrayBuffer) : back, rest = again ? last.left(this.reg, blank) : []
+        check = last.segments.map((s) => s.text).join('\n\n')
+        if (rest.length) only(`Rysunku nie udało się oczyścić do końca, zostawało w nim: ${left(rest)}.`)
+        else { put(name + ext, (again ?? r).data); if (opt.txt) put(`${name} (tekst).txt`, last.segments.filter((s) => s.parts).map((s) => `=== ${s.label} ===\n${s.text}`).join('\n\n')) }
+      } else {
+        const r = this.reg.replace(d.mail ? `${d.mail.head}\n\n${d.mail.body}` : d.segments[0].text)
+        n = r.n
+        const att = this.docs.filter((x) => x.parent === d.id).map((x) => '- ' + this.rename(x.rel.split(' › ').at(-1)!))
+        put(name + ext, r.text + (att.length ? `\n\nZałączniki (osobne pliki):\n${att.join('\n')}` : ''))
+      }
+    } catch (e) { console.warn(e); check = ''; only(errText(e) === HALTED ? 'Zapis tego pliku przerwano na Twoją prośbę.' : `Nie udało się zapisać pliku: ${errText(e)}.`) }
     // KONTROLA: czytamy gotowe pliki jeszcze raz i szukamy w nich wszystkiego, co miało zniknąć
-    for (const f of out) if (f.name.endsWith('.txt')) check += '\n' + new TextDecoder().decode(f.data)
+    for (const f of out) if (f.name.endsWith('.txt')) { const t = this.clean(new TextDecoder().decode(f.data)); f.data = new TextEncoder().encode(t); check += '\n' + t }
     check = blank(check)
-    left = [...left, ...this.reg.spans(check, true), ...this.reg.spans(blank(name).replace(/_/g, ' '), true, true)]
     const strict = new Set(this.reg.spans(check, true).map(([a]) => a)), small = this.reg.spans(check, true, true).filter(([a]) => !strict.has(a))
-    const toks = (s: Span[]) => { const t = [...new Set(s.map(([, , e]) => this.reg.token(e)))]; return t.slice(0, 8).join(', ') + (t.length > 8 ? '…' : '') }
-    if (small.length) issues.push(`Wartości ukryte jako ${toks(small)} występują też małą literą (${small.length}). To zwykłe słowa, np. „mróz”, albo nazwisko wpisane małymi literami.`)
+    if (small.length) issues.push(`Wartości ukryte jako ${left(small)} występują też małą literą (${small.length}). To zwykłe słowa, np. „mróz”, albo nazwisko wpisane małymi literami.`)
     const missed = scanMissed(check).filter((m) => !this.reg.entries.has(m.value.replace(/\s+/g, ' ').trim().toLowerCase()))
-    if (left.length) {
-      issues.unshift(`W gotowym pliku nadal było widać: ${toks(left)}. Plik nie został zapisany.`)
-      d.out = { status: 'BŁĄD', name: '', n, issues, missed }
-      return []
-    }
     issues.push(...d.warnings.filter((w) => !(opt.noImages && w.includes('zawiera obrazy')))) // obrazy usunięte, więc uwaga o nich jest nieaktualna
-    d.out = { status: missed.length || issues.length ? 'SPRAWDŹ' : 'OK', name: name + ext, n, issues, missed }
+    d.out = { status: missed.length || issues.length || d.late.length || d.todo.length ? 'SPRAWDŹ' : 'OK', name: out[0].name, n, issues, missed }
     return out
   }
+  /** Ostatnie sito dla samego tekstu. Wartość mogła powstać dopiero po podmianie, np. „Jan [FIRMA_1] Kowalski”. */
+  private clean(t: string, mark = HIDDEN, anyCase = false): string {
+    for (let k = 0; k < 5; k++) {
+      const sp = this.reg.spans(anyCase ? blank(t).replace(/_/g, ' ') : blank(t), true, anyCase)
+      if (!sp.length) break
+      t = onText(t, sp.map(([s, e]) => [s, e, mark]))
+    }
+    return t
+  }
+  /** To samo dla warstwy tekstu strony PDF: wyraz, który jeszcze coś zdradza, znika z tekstu i z obrazu. */
+  private tidy(r: { runs: Run[]; black: Box[] }) {
+    for (let k = 0; k < 5; k++) {
+      const sp = this.reg.spans(blank(runsText(r.runs)), true)
+      if (!sp.length) return
+      let at = 0
+      for (const x of r.runs) { const a = at; at += x.t.length; if (!x.token && x.t.trim() && sp.some(([s, e]) => s < at && e > a)) { x.t = HIDDEN; x.token = true; if (x.box) r.black.push(x.box) } }
+    }
+    r.runs = []
+  }
+  /** Skan po zaczernieniu czytamy drugi raz, bo za pierwszym OCR mógł coś przeoczyć. Wynik pamiętamy: kolejny zapis bez zmian na stronie nie czyta jej od nowa. */
+  private async reread(d: Doc, i: number, pdf: Pdf, black: Box[]): Promise<Again> {
+    const p = d.pages[i], key = JSON.stringify(black.map((b) => b.map(Math.round))), old = d.again[i]
+    if (old?.key === key) return old
+    const a: Again = { key, extra: [], bad: false, missed: false }
+    for (let round = 0; round < 2; round++) {
+      let text: PageText
+      try {
+        const seen = (box: Box, dpi: number) => { const g = pdf.render(i, dpi, true, p.px, box); paint(g.px, g.w, g.h, g.k, [...black, ...a.extra].map((b): Box => [b[0] - g.x, b[1] - g.y, b[2] - g.x, b[3] - g.y]), 0, 1); return g }
+        text = await addOcr({ w: p.w, h: p.h, text: '', boxes: [], ocr: true, bad: 0 }, seen, this.env.ocr!, this.halt.signal)
+      } catch { if (this.halt.signal.aborted) return { ...a, missed: true }; a.bad = true; break }
+      const sp = this.reg.spans(text.text, true)
+      if (!sp.length) break
+      for (const [s, e] of sp) a.extra.push(...rects(text, s, e))
+    }
+    return (d.again[i] = a)
+  }
   private async exportPdf(d: Doc, noImages: boolean, issues: string[]) {
-    const pdf = new Pdf(await this.env.pdfium(), d.data), w = new PdfOut(), pages: string[] = [], left: Span[] = []
-    let n = 0, extra = 0
+    const pdf = new Pdf(await this.env.pdfium(), d.data), plan = d.pages.map((p, i) => pageRuns(p, this.reg, d.masks[i])), pages: string[] = [], late = (page: number, why: string) => { d.late.push({ page, why }) }
+    const whole = (i: number) => { const p = d.pages[i]; return plan[i].black.some((b) => b[0] <= 0 && b[1] <= 0 && b[2] >= p.w && b[3] >= p.h) }
+    let n = 0
     try {
-      await w.start()
-      const plan = d.pages.map((p, i) => pageRuns(p, this.reg, d.masks[i])), scans = this.env.ocr ? d.pages.flatMap((p, i) => (p.ocr ? [i] : [])) : []
+      const scans = this.env.ocr ? d.pages.flatMap((p, i) => (p.ocr && !d.hand[i] && !whole(i) ? [i] : [])) : []
       let done = 0
       const step = () => this.say(`${d.rel}: sprawdzam skan po zaczernieniu, gotowe strony ${done} z ${scans.length}`, done, scans.length)
       if (scans.length) step()
-      await this.pool(scans, async (i) => { // skan: czytamy zamalowaną stronę jeszcze raz, OCR mógł za pierwszym razem coś przeoczyć
-        const p = d.pages[i], black = plan[i].black, whole = black.some((b) => b[0] <= 0 && b[1] <= 0 && b[2] >= p.w && b[3] >= p.h)
-        for (let round = 0; round < 3 && !whole; round++) {
-          const g = pdf.render(i, OCR_DPI, true, p.px)
-          paint(g.px, g.w, g.h, g.k, black, 0, 1)
-          let again: PageText
-          try { again = await addOcr({ w: p.w, h: p.h, text: '', boxes: [], ocr: true, bad: 0 }, g, this.env.ocr!, this.halt.signal) } catch (e) {
-            if (this.halt.signal.aborted) throw new Error(HALTED, { cause: e })
-            black.push([0, 0, p.w, p.h]); plan[i].runs = []; issues.push(`Strony ${i + 1} nie udało się sprawdzić po zaczernieniu, więc jest w całości zasłonięta.`)
-            break
-          }
-          const sp = this.reg.spans(again.text, true)
-          if (!sp.length) break
-          if (round === 2) { left.push(...sp); break }
-          extra++
-          for (const [a, b] of sp) black.push(...rects(again, a, b))
-        }
+      await this.pool(scans, async (i) => {
+        const p = d.pages[i], r = plan[i], a = await this.reread(d, i, pdf, r.black)
+        r.black.push(...a.extra)
+        r.runs = r.runs.filter((x) => x.token || !x.box || !a.extra.some((b) => inside(x.box!, b)))
+        if (a.bad) { d.masks[i].push([0, 0, p.w, p.h]); r.black.push([0, 0, p.w, p.h]); r.runs = []; late(i, 'nie udało się jej sprawdzić po zasłonięciu, więc jest zasłonięta w całości') }
+        else if (a.missed) late(i, 'przerwano drugi odczyt skanu, więc obejrzyj ją dokładniej')
+        else if (a.extra.length) late(i, 'drugi odczyt skanu znalazł coś jeszcze i to zasłonił')
         done++; step()
       })
-      for (let i = 0; i < d.pages.length; i++) {
-        this.say(`${d.rel}: zapisuję stronę ${i + 1} z ${d.pages.length}`, i, d.pages.length); await this.breathe()
-        const p = d.pages[i], r = plan[i], black = r.black
-        n += r.n + d.masks[i].length
-        if (r.lost.length) { issues.push(`Strona ${i + 1}: nie wiadomo, gdzie leży ${r.lost.join(', ')}. Sprawdź ją wzrokowo.`) }
-        const img = pdf.render(i, 200)
-        const grey = noImages ? d.infos[i].images.filter((b) => !(p.ocr && (b[2] - b[0]) * (b[3] - b[1]) > 0.5 * p.w * p.h)) : []
-        paint(img.px, img.w, img.h, img.k, grey, 217); paint(img.px, img.w, img.h, img.k, black, 0)
-        await w.page(p.w, p.h, img.px, img.w, img.h, r.runs, this.env.jpeg)
-        pages.push(runsText(r.runs))
+      if (this.halt.signal.aborted && !this.stopAll) this.halt = new AbortController() // „nie czekaj” dotyczyło drugiego czytania, a nie samego zapisu
+      for (const [i, r] of plan.entries()) { n += r.n + d.masks[i].length; this.tidy(r); if (r.lost.length) late(i, `nie wiadomo, gdzie dokładnie leży ${r.lost.join(', ')}`) }
+      const bare = new Set<number>() // strony, które oddamy bez warstwy tekstu
+      for (let turn = 0; ; turn++) {
+        const w = new PdfOut()
+        await w.start()
+        pages.length = 0
+        for (let i = 0; i < d.pages.length; i++) {
+          this.say(`${d.rel}: zapisuję stronę ${i + 1} z ${d.pages.length}`, i, d.pages.length); await this.breathe()
+          const p = d.pages[i], r = plan[i], runs = bare.has(i) ? [] : r.runs
+          let img: ReturnType<Pdf['render']> | null = null
+          for (const px of [24e6, 6e6]) if (!img) try { img = pdf.render(i, 200, false, px) } catch (e) { console.warn(e) }
+          if (img) {
+            const grey = noImages ? d.infos[i].images.filter((b) => !(p.ocr && (b[2] - b[0]) * (b[3] - b[1]) > 0.5 * p.w * p.h)) : []
+            paint(img.px, img.w, img.h, img.k, grey, 217); paint(img.px, img.w, img.h, img.k, r.black, 0)
+          } else if (!turn) late(i, 'zabrakło pamięci, żeby ją narysować, więc w kopii jest pusta')
+          await w.page(p.w, p.h, img?.px ?? new Uint8Array([255, 255, 255, 255]), img?.w ?? 1, img?.h ?? 1, runs, this.env.jpeg)
+          pages.push(runsText(runs))
+        }
+        const data = w.end(), back = new Pdf(await this.env.pdfium(), data)
+        let text: string[]
+        try { text = Array.from({ length: back.pages }, (_, i) => back.text(i).text) } finally { back.close() }
+        const bad = text.flatMap((t, i) => (!bare.has(i) && this.reg.spans(blank(t), true).length ? [i] : []))
+        if (!bad.length) return { data, n, pages, text: text.join('\n') }
+        for (const i of bad) { bare.add(i); late(i, 'zapisana bez tekstu do zaznaczania, bo kontrola znalazła w nim resztki') }
+        if (turn === 0) issues.push('Część stron zapisano bez warstwy tekstu. Obraz tych stron jest w kopii.')
       }
     } finally { pdf.close() }
-    if (extra) issues.push('Na skanie trzeba było zaczernić dodatkowe miejsca, bo drugi odczyt pokazał coś jeszcze. Sprawdź wzrokowo.')
-    const data = w.end(), back = new Pdf(await this.env.pdfium(), data)
-    try { return { data, n, pages, left, text: Array.from({ length: back.pages }, (_, i) => back.text(i).text).join('\n') } } finally { back.close() }
   }
 
   /** KLUCZ: znacznik i prawdziwa wartość. Kto go ma, ten odtworzy dane, więc nie wolno go nigdzie wysyłać. */

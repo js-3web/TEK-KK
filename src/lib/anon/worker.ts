@@ -10,7 +10,7 @@ import type { Jpeg } from './pdf-write'
 import { OCR, PDFIUM } from './versions'
 
 interface Req { id: number; m: string; a: unknown[] }
-const post = (d: unknown) => (self as unknown as { postMessage: (d: unknown) => void }).postMessage(d)
+const post = (d: unknown, give: Transferable[] = []) => (self as unknown as { postMessage: (d: unknown, t: Transferable[]) => void }).postMessage(d, give)
 const load = async (u: string) => {
   const r = await fetch(u)
   if (!r.ok) throw new Error('Nie udało się pobrać części anonimizatora. Sprawdź internet i spróbuj ponownie')
@@ -47,6 +47,9 @@ self.addEventListener('message', (e: MessageEvent<Req>) => {
   const { id, m, a } = e.data
   if (m === 'interrupt') { batch?.interrupt(a[0] as boolean); return } // przerwanie nie czeka w kolejce, bo kolejka stoi za zadaniem, które przerywamy
   queue = queue.then(async () => {
-    try { post({ id, r: await (m in api ? api[m](...(a as never[])) : (batch as unknown as Record<string, (...x: unknown[]) => unknown>)[m](...a)) }) } catch (x) { post({ id, e: x instanceof Error ? x.message : String(x) }) }
+    try {
+      const r = await (m in api ? api[m](...(a as never[])) : (batch as unknown as Record<string, (...x: unknown[]) => unknown>)[m](...a))
+      post({ id, r }, m === 'image' ? [(r as { px: Uint8Array }).px.buffer as ArrayBuffer] : []) // obraz strony przenosimy, zamiast kopiować
+    } catch (x) { post({ id, e: x instanceof Error ? x.message : String(x) }) }
   })
 })
