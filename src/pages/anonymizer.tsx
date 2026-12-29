@@ -38,11 +38,13 @@ function Busy() {
   const s = useAnon(), [now, setNow] = useState(Date.now), [asked, setAsked] = useState('')
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
   useEffect(() => setAsked(''), [s.moved])
-  const still = now - s.moved, stop = (all: boolean) => { anon.interrupt(all); setAsked(all ? 'Kończę. Pokażę wszystko, co jest już gotowe.' : 'Przechodzę dalej, bez czekania na ten plik.') }
-  return <div className="card pad stack an-busy"><b role="status">{s.busy}</b><progress max={s.total || undefined} value={s.total ? s.done : undefined} />
+  const [title, ...files] = s.busy.split('\n'), one = files.length ? files[0] : title, name = one.includes(': ') ? one.slice(0, one.lastIndexOf(': ')).split('/').at(-1)! : ''
+  const still = now - s.moved, stop = (all: boolean) => { anon.interrupt(all); setAsked(all ? 'Kończę. Pokażę wszystko, co jest już gotowe.' : 'Przechodzę dalej, bez czekania na ' + name + '.') }
+  return <div className="card pad stack an-busy"><b role="status">{title}</b><progress max={s.total || undefined} value={s.total ? s.done : undefined} />
+    {files.length > 0 && <ul className="small an-now">{files.slice(0, 4).map((f) => <li key={f}>{f}</li>)}{files.length > 4 && <li>i jeszcze {files.length - 4}</li>}</ul>}
     <p className="small muted">Trwa {mmss(Math.max(0, now - s.since))}{s.eta > 15 && `, przewidywany czas: ${about(s.eta)}`}. Pliki są przetwarzane na tym urządzeniu. Możesz przejść do innego modułu, ale nie zamykaj tej karty.</p>
     {still > 25_000 && /skan/.test(s.busy) && <div className="note">Trudna strona, czytam ją od {mmss(still)}. Program sam odpuści po kilku minutach: zasłoni ją w całości, pokaże na liście uwag i pójdzie dalej.</div>}
-    {asked ? <p className="small">{asked}</p> : <div className="row wrap"><button className="btn" onClick={() => stop(false)}>Nie czekaj na ten plik</button><button className="btn" onClick={() => stop(true)}>Zakończ i pokaż, co gotowe</button></div>}
+    {asked ? <p className="small">{asked}</p> : <div className="row wrap"><button className="btn" onClick={() => stop(false)}>Nie czekaj na {name || 'ten plik'}</button><button className="btn" onClick={() => stop(true)}>Zakończ i pokaż, co gotowe</button></div>}
   </div>
 }
 

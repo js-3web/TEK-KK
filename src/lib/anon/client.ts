@@ -7,7 +7,7 @@ import { unsaved } from '../version'
 import type { Batch, InFile, Left, Result, State } from './batch'
 import type { Cat, Lists } from './detect'
 import { allow, forgetFolder, lastFolder, pickFolder, SaveError, saveTo, type Chosen, type Dir, type Saved } from './folder'
-import { extOf, KINDS, why } from './kinds'
+import { extOf, KINDS, threads, why } from './kinds'
 import type { Peek } from './pdf-read'
 import { presetCats, type Preset } from './presets'
 
@@ -68,12 +68,13 @@ const begin = (busy: string, eta = 0) => { const t = Date.now(); put({ busy, don
 
 // ---------- przewidywany czas ----------
 // Program zna liczbę stron i skanów. Ile trwa jedna strona, zależy od komputera, więc po każdej paczce poprawia swoją miarę.
-const TEMPO = 'tekkk-anonimizator-tempo'
+const TEMPO = 'tekkk-anonimizator-tempo-16' // miara od wersji 16, starsze liczyły inaczej
 const tempo = () => { try { return +(localStorage.getItem(TEMPO) ?? 0) || 1.3 } catch { return 1.3 } }
-const cores = Math.max(1, Math.min(5, (navigator.hardwareConcurrency || 2) - 1))
-const effort = (l: Pick[]) => l.reduce((s, { file, peek: p }) => s + (p ? (p.pages - p.scans - p.big) * 0.15 + (p.scans * 5 + p.big * 11) / cores : 0.3 + (file?.size ?? 0) / 2e7), 0)
-/** Szacunek w sekundach: sama analiza i osobno zapis z kontrolą, bo skany czytamy wtedy drugi raz. */
-export const guess = (l: Pick[]) => { const s = effort(l) * tempo(); return { read: s, save: s * 0.9 } }
+/** Sekundy pracy jednego wątku: na stronę z tekstem, na skan i na skan dużego arkusza. Zmierzone przy analizie i przy zapisie z kontrolą. */
+const READ = [0.2, 7, 24], SAVE = [0.3, 1.8, 10]
+const cost = ({ file, peek: p }: Pick, [page, scan, big] = READ) => (p ? (p.pages - p.scans - p.big) * page + p.scans * scan + p.big * big : 0.3 + (file?.size ?? 0) / 2e7) / threads()
+/** Szacunek w sekundach: sama analiza i osobno zapis z kontrolą. */
+export const guess = (l: Pick[]) => { const t = (of: number[]) => l.reduce((s, x) => s + cost(x, of), 0) * tempo(); return { read: t(READ), save: t(SAVE) } }
 /** Zagląda do kolejnych plików z listy: ile mają stron i skanów, czy nie są na hasło. Jeden plik naraz, żeby „Rozpocznij” nie czekało. */
 let looking = false
 async function peekAll() {
@@ -116,7 +117,7 @@ export const anon = {
     try {
       const left: Left[] = list.filter((x) => !x.on && !x.again).map((x) => (x.why ? { rel: x.rel, why: x.why } : { rel: x.rel, why: 'bez anonimizacji, odznaczony na liście przed startem', own: true }))
       const inp: InFile[] = []
-      for (const x of go) try { inp.push({ rel: x.rel, data: await x.file!.arrayBuffer() }) } catch { left.push({ rel: x.rel, why: 'nie udało się go odczytać z dysku. Jeśli leży tylko w chmurze (np. OneDrive), otwórz go raz i dodaj jeszcze raz' }) }
+      for (const x of go) try { inp.push({ rel: x.rel, data: await x.file!.arrayBuffer(), effort: cost(x) }) } catch { left.push({ rel: x.rel, why: 'nie udało się go odczytać z dysku. Jeśli leży tylko w chmurze (np. OneDrive), otwórz go raz i dodaj jeszcze raz' }) }
       await start()
       const t0 = Date.now()
       const first = !store.state

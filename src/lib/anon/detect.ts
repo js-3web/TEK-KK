@@ -22,6 +22,7 @@ export type Source = 'regula' | 'model' | 'podpowiedz' | 'slownik' | 'naglowek' 
 export interface Finding { value: string; cat: Cat; src: Source; hint?: string; conf: number } // conf: 3 pewne, 2 prawdopodobne, 1 niepewne
 export interface Lists { never: string[]; always: string[] }
 
+export interface Look { ocr?: boolean; rules?: boolean; rows?: boolean; low?: string[] }
 export const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
 export const digits = (s: string) => s.replace(/\D/g, '')
 
@@ -45,6 +46,9 @@ const L = '\\p{L}\\p{N}_' // litera, cyfra albo podkreślnik, także polskie zna
 const B = `(?<![${L}])`, E = `(?![${L}])` // granice wyrazu
 const UP = 'A-ZĄĆĘŁŃÓŚŹŻ', LO = 'a-ząćęłńóśźż', CAP = `[${UP}][${LO}${UP}\\-]+`
 const NB = `(?<![${L}@.\\/\\-])`, NA = `(?![${L}@\\-])` // to nie jest kawałek dłuższego numeru
+const LOW = new RegExp(`(?<![${L}])[${LO}]{3,}(?![${L}])`, 'gu')
+/** Wyrazy, które w tekście występują pisane małą literą. „Belka” obok „belka” to raczej nie nazwisko. */
+export const lowWords = (text: string) => [...new Set(text.match(LOW) ?? [])]
 /** Litery w dowolnej wielkości, ale tylko w tym fragmencie wzorca. */
 const ci = (p: string) => p.replace(/\\.|\p{Ll}/gu, (m) => (m.length > 1 ? m : `[${m}${m.toUpperCase()}]`))
 const rx = (p: string, f = '') => new RegExp(p, 'gud' + f)
@@ -129,6 +133,9 @@ const LEGAL_ONLY = /^\s*(?:sp\.|s\.|spółka)/i
 const bare = (s: string) => cut(norm(s), ' .,;:()')
 export const upFirst = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
 const titled = (s: string) => s.toLowerCase().replace(/\p{L}+/gu, upFirst)
+const WORD = /[\p{L}\p{N}]/u
+/** Druga część podwójnego nazwiska: „-Kot” w „Wiśniewska-Kot”. Pierwsza bywa znana, a druga nie, i wtedy zostałaby widoczna. */
+export const SECOND = /^-\p{Lu}\p{Ll}+(?![\p{L}\p{N}])/u
 const NAMED = new Set<Cat>(['OSOBA', 'FIRMA', 'MIEJSCOWOSC', 'MIEJSCE'])
 export const prefixLen = (a: string, b: string) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k }
 
@@ -214,12 +221,17 @@ export class Detector {
   hasFirstName = (words: string[]) => words.map((w) => cut(w, '.,;:()')).some((w) => FIRST_NAMES.has(w) || (w.length > 2 && FIRST_NAMES.has(titled(w))) || (w.length > 2 && FIRST_NAMES.has(upFirst(this.lemma(w)))))
 
   /** ocr: tekst ze skanu. rules: bez modelu językowego, dla nazw technicznych (warstwy, bloki), w których model widzi firmy na każdym kroku.
-   *  rows: każdy wiersz to osobny napis (rysunek), więc nazwa firmy nie przechodzi z wiersza do wiersza. */
-  detect(orig: string, { ocr = false, rules = false, rows = false } = {}): Finding[] {
+   *  rows: każdy wiersz to osobny napis (rysunek), więc nazwa firmy nie przechodzi z wiersza do wiersza.
+   *  low: wyrazy pisane w całym dokumencie małą literą, gdy tekst jest tylko jego kawałkiem. */
+  detect(orig: string, { ocr = false, rules = false, rows = false, low }: Look = {}): Finding[] {
     const text = ocr ? orig : decaps(orig, this.lemma)
     const found: Finding[] = [], spans: [number, number][] = [], sure = new Set<string>()
     const free = (s: number, e: number) => !spans.some(([a, b]) => e > a && s < b)
     const add: Add = (cat, s, e, src, conf = 3, hint) => {
+      // Wartość ma się zaczynać i kończyć razem z wyrazem, bo rejestr szuka całych wyrazów i urwanej by nie znalazł.
+      while (s > 0 && WORD.test(text[s]) && WORD.test(text[s - 1])) s--
+      while (e < text.length && WORD.test(text[e - 1]) && WORD.test(text[e])) e++
+      if (cat === 'OSOBA') e += SECOND.exec(text.slice(e, e + 40))?.[0].length ?? 0
       const num = cat === 'NR_DOKUMENTU' || cat === 'KWOTA'
       const val = num ? cut(orig.slice(s, e), ' \t\n,;:()').replace(/\.+$/, '') : cut(orig.slice(s, e), ' \t\n,;:.()')
       if (val.length < 2 || (/^\d+$/.test(val) && val.length < 5 && cat !== 'KWOTA')) return // „12” podmienione wszędzie zniszczyłoby dokument
@@ -239,7 +251,9 @@ export class Detector {
       let s = s0
       if (cat === 'FIRMA') { // „Budowa Hali „Stalbet” S.A.”: nazwa zaczyna się od cudzysłowu, a wyrazy branżowe przed nią zostają
         const nl = m[g].lastIndexOf('\n')
-        if (rows && nl >= 0 && !LEGAL_ONLY.test(m[g].slice(nl))) s += nl + 1
+        // Nazwa bywa złamana na dwa wiersze, ale poprzedni wiersz to czasem coś innego: koniec strony lub zdania, osoba („Jan Nowak”) albo nowy zaczyna się od „Wykonawca”.
+        const before = m[g].slice(0, Math.max(0, nl)), head = before.trimEnd().split('\n').at(-1)!.trim(), who = head.split(/\s+/)
+        if (nl >= 0 && !LEGAL_ONLY.test(m[g].slice(nl)) && (rows || /\n\s*$/.test(before) || /[.:;]$/.test(head) || ROLE_UP.test(m[g].slice(nl).trim().split(/\s/)[0]) || (who.length > 1 && this.hasFirstName(who.slice(0, 1))))) s += nl + 1
         const q = text.slice(s, e).search(/[„"][\p{L}\p{N}]/u)
         if (q > 0) s += q
         else for (let w = /^(\S+)\s+(?=\S+\s+\S)/.exec(text.slice(s, e)); w && (ROLE_UP.test(w[1]) || STOP_CAP.has(cut(w[1], '.,:')) && this.isTradeTerm(w[1])); w = /^(\S+)\s+(?=\S+\s+\S)/.exec(text.slice(s, e))) s += w[0].length
@@ -251,6 +265,7 @@ export class Detector {
       add(cat, s, e, 'regula')
     }
     this.firms(text, free, add)
+    for (const m of text.matchAll(/(?<!\p{L})(PESEL|NIP|REGON|KRS)\d{9,14}(?!\p{L})/gu)) if (free(m.index, m.index + m[0].length)) add(m[1] as Cat, m.index, m.index + m[0].length, 'regula') // sklejone z numerem
     ID_RULES.forEach(([cat, re, ok], k) => {
       for (const m of text.matchAll(re)) {
         const s = m.index, e = s + m[0].length
@@ -285,11 +300,11 @@ export class Detector {
       add('OSOBA', s, e, 'podpowiedz', this.hasFirstName(words) ? 3 : 2)
     }
     this.tablePeople(text, free, add)
-    if (this.nlp) this.model(this.nlp, text, free, add, rules)
+    if (this.nlp) this.model(this.nlp, text, free, add, rules, low)
     this.signatures(text, free, add)
 
-    const low = text.toLowerCase()
-    for (const v of this.always) if (low.includes(v.toLowerCase())) found.push({ value: v, cat: 'INNE', src: 'slownik', conf: 3 })
+    const small = text.toLowerCase()
+    for (const v of this.always) if (small.includes(v.toLowerCase())) found.push({ value: v, cat: 'INNE', src: 'slownik', conf: 3 })
     return found.filter((f) => {
       if (this.isNever(f.value)) return false
       if (!SOFT.has(f.cat) || (f.src !== 'model' && f.src !== 'podpowiedz')) return true
@@ -327,7 +342,11 @@ export class Detector {
   }
 
   private phone(m: RegExpMatchArray, free: (s: number, e: number) => boolean, add: Add, src: Source) {
-    const s = at(m)[0], c = m[1].replace(/[ \-./(]+$/, '')
+    const s = at(m)[0], [first, ...rest] = m[1].split('\n'), n = digits(fixOcr(first)).replace(/^(?:00)?48(?=\d{9})/, '').length
+    // Numer bywa złamany na dwa wiersze, ale zwykle w następnym jest już coś innego, np. „1. Opis”.
+    let c = rest.length && (n >= 9 || (n >= 7 && n + digits(fixOcr(rest.join(''))).length !== 9)) ? first : m[1]
+    if (/[\p{L}\p{N}]/u.test(m.input!.slice(s + c.length, s + c.length + 1))) c = c.replace(/\S*$/, '') // początek następnego wyrazu, np. „O” z „Opis”
+    c = c.replace(/[\s\-./(]+$/, '')
     if (nDigits(c) >= 7 && free(s, s + c.length)) add('TELEFON', s, s + c.length, src)
   }
 
@@ -346,8 +365,8 @@ export class Detector {
     })
   }
 
-  private model(nlp: Nlp, text: string, free: (s: number, e: number) => boolean, add: Add, rules = false) {
-    const low = new Set(text.match(new RegExp(`(?<![${L}])[${LO}]{3,}(?![${L}])`, 'gu')) ?? []) // wyrazy pisane małą literą
+  private model(nlp: Nlp, text: string, free: (s: number, e: number) => boolean, add: Add, rules = false, all?: string[]) {
+    const low = new Set(all ?? lowWords(text))
     for (let start = 0; start < text.length;) { // długi tekst dzielimy na części po ok. 20 tys. znaków, na końcu akapitu
       let end = Math.min(text.length, start + 20000)
       if (end < text.length) { const c = text.lastIndexOf('\n', end - 1); if (c >= start + 5000) end = c }

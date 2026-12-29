@@ -3,14 +3,14 @@
 // Dlaczego nie „czarny prostokąt na tekście”? Bo tekst pod prostokątem dalej jest w pliku i można go skopiować.
 // Tu oryginału po prostu nie ma: ani tekstu, ani komentarzy, załączników, historii zmian czy autora.
 import type { Registry } from './registry'
-import { inside, rects, type Box, type PageText } from './pdf-read'
+import { boxAt, inside, rects, type Box, type PageText } from './pdf-read'
 
 export interface Run { t: string; box: Box | null; token?: boolean } // kawałek tekstu: wyraz, znacznik albo odstęp
 export const HIDDEN = '[UKRYTE]' // znacznik miejsca zasłoniętego ręcznie
 /** Dzieli stronę na wyrazy i znaczniki. Z tego samego źródła powstaje obraz, warstwa tekstu i plik .txt. */
 export function pageRuns(p: PageText, reg: Registry, masks: Box[]): { runs: Run[]; black: Box[]; n: number; lost: string[] } {
   const spans = reg.spans(p.text, true), runs: Run[] = [], black: Box[] = [...masks], lost: string[] = []
-  const covered = (i: number) => { const b = p.boxes[i]; return !!b && masks.some((r) => inside(b, r)) }
+  const covered = (i: number) => { if (!masks.length) return false; const b = boxAt(p, i); return !!b && masks.some((r) => inside(b, r)) }
   let word: Run | null = null, k = 0
   const flush = () => { if (word) runs.push(word); word = null }
   for (let i = 0; i < p.text.length; i++) {
@@ -25,7 +25,7 @@ export function pageRuns(p: PageText, reg: Registry, masks: Box[]): { runs: Run[
       continue
     }
     if (covered(i)) { flush(); continue }
-    const c = p.text[i], b = p.boxes[i]
+    const c = p.text[i], b = boxAt(p, i)
     if (/\s/.test(c)) { flush(); runs.push({ t: c, box: null }); continue }
     const w: Run | null = word
     if (w) { w.t += c; if (b) w.box = w.box ? [Math.min(w.box[0], b[0]), Math.min(w.box[1], b[1]), Math.max(w.box[2], b[2]), Math.max(w.box[3], b[3])] : b } else word = { t: c, box: b }
@@ -53,7 +53,7 @@ export function paint(px: Uint8Array, w: number, h: number, k: number, boxes: Bo
 
 const deflate = async (d: Uint8Array) => new Uint8Array(await new Response(new Blob([d as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer())
 export type Jpeg = (rgba: Uint8Array, w: number, h: number) => Promise<Uint8Array>
-interface Image { data: Uint8Array; dict: string }
+export interface Image { data: Uint8Array; dict: string }
 /** Strony czarno-białe zapisujemy bez strat w 16 odcieniach szarości (ostre litery, mały plik), kolorowe i zdjęcia jako JPEG. */
 async function encode(px: Uint8Array, w: number, h: number, jpeg?: Jpeg): Promise<Image> {
   let color = 0
@@ -104,6 +104,9 @@ function textOps(runs: Run[], H: number): string {
 }
 
 const enc = new TextEncoder()
+/** Gotowa strona: obraz i rozkazy rysowania, już spakowane. Powstaje w osobnym wątku, a plik składa z nich PdfOut. */
+export interface Sheet { img: Image; ops: Uint8Array }
+export const sheet = async (w: number, h: number, px: Uint8Array, iw: number, ih: number, runs: Run[], jpeg?: Jpeg): Promise<Sheet> => ({ img: await encode(px, iw, ih, jpeg), ops: await deflate(enc.encode(`q ${f(w)} 0 0 ${f(h)} 0 0 cm /I Do Q\n${textOps(runs, h)}\n`)) })
 export class PdfOut {
   private parts: Uint8Array[] = []; private size = 0; private offs: number[] = []; private kids: number[] = []
   private raw(d: Uint8Array | string) { const u = typeof d === 'string' ? enc.encode(d) : d; this.parts.push(u); this.size += u.length }
@@ -124,11 +127,12 @@ export class PdfOut {
     this.obj(8, '<< /Type /FontDescriptor /FontName /GlyphLessFont /Flags 5 /FontBBox [0 0 500 1000] /Ascent 1000 /Descent -1 /CapHeight 1000 /ItalicAngle 0 /StemV 80 /FontFile2 9 0 R >>')
     this.obj(9, `<< /Length1 ${ttf.length} >>`, ttf)
   }
-  async page(w: number, h: number, px: Uint8Array, iw: number, ih: number, runs: Run[], jpeg?: Jpeg) {
-    const n = 10 + this.kids.length * 3, img = await encode(px, iw, ih, jpeg)
+  async page(w: number, h: number, px: Uint8Array, iw: number, ih: number, runs: Run[], jpeg?: Jpeg) { this.add(w, h, await sheet(w, h, px, iw, ih, runs, jpeg)) }
+  add(w: number, h: number, { img, ops }: Sheet) {
+    const n = 10 + this.kids.length * 3
     this.kids.push(n)
     this.obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(w)} ${f(h)}] /Contents ${n + 1} 0 R /Resources << /XObject << /I ${n + 2} 0 R >> /Font << /H 3 0 R /G 4 0 R >> >> >>`)
-    this.obj(n + 1, '<< /Filter /FlateDecode >>', await deflate(enc.encode(`q ${f(w)} 0 0 ${f(h)} 0 0 cm /I Do Q\n${textOps(runs, h)}\n`)))
+    this.obj(n + 1, '<< /Filter /FlateDecode >>', ops)
     this.obj(n + 2, `<< /Type /XObject /Subtype /Image ${img.dict} >>`, img.data)
   }
   end(): Uint8Array {

@@ -3,10 +3,13 @@
 import { init, type PdfiumModule } from '@embedpdf/pdfium'
 import PizZip from 'pizzip'
 import { Batch, type Result } from './batch'
-import type { Lists } from './detect'
+import { Team, type FromHand, type ToHand } from './crew'
+import { Desk, doJob } from './desk'
+import { Detector, type Lists } from './detect'
+import { threads } from './kinds'
 import { Nlp } from './nlp'
 import { makeOcr } from './ocr'
-import { Pdf, peek, type Peek } from './pdf-read'
+import { Pdf, peek, type Ocr, type Peek } from './pdf-read'
 import type { Jpeg } from './pdf-write'
 import { OCR, PDFIUM } from './versions'
 
@@ -23,20 +26,33 @@ const jpeg: Jpeg = async (px, w, h) => {
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.82 })).arrayBuffer())
 }
 
-let pdf: ReturnType<typeof init> | undefined, root = ''
-const pdfium = () => (pdf ??= load(`${root}pdfium-${PDFIUM}.wasm`).then((b) => init({ wasmBinary: b } as Partial<PdfiumModule>)).then((m) => { m.PDFiumExt_Init(); return m }))
-/** Ile skanów czytać naraz. Każdy czytnik zajmuje pamięć, więc na słabszym komputerze mniej. */
-const readers = (cores: number, gb: number) => Math.max(1, Math.min(gb >= 8 ? 5 : 3, cores - 1))
+let pdf: ReturnType<typeof init> | undefined, root = '', wasm: Promise<ArrayBuffer> | undefined
+const engine = () => (wasm ??= load(`${root}pdfium-${PDFIUM}.wasm`))
+const pdfium = () => (pdf ??= engine().then((b) => init({ wasmBinary: b } as Partial<PdfiumModule>)).then((m) => { m.PDFiumExt_Init(); return m }))
+
+// ---------- ten sam program w roli pomocnika: czyta i zapisuje strony, które zleci mu wątek główny ----------
+interface Boot { wasm: ArrayBuffer; model: ArrayBuffer; lists: Lists; ocr: boolean }
+let desk: Desk | undefined, asked = 0
+const reading = new Map<number, { ok: (r: Awaited<ReturnType<Ocr>>) => void; bad: (e: Error) => void }>()
+const tell = (m: FromHand, give: Transferable[] = []) => post(m, give)
+/** Czytniki skanów są wspólne dla wszystkich pomocników, więc obraz do przeczytania oddajemy wątkowi głównemu. */
+const askOcr: Ocr = (gray, w, h, mode) => new Promise((ok, bad) => { const read = ++asked; reading.set(read, { ok, bad }); tell({ read, args: [gray, w, h, mode] }, [gray.buffer as ArrayBuffer]) })
+async function help(x: ToHand) {
+  if ('boot' in x) { const b = x.boot as Boot; wasm = Promise.resolve(b.wasm); desk = new Desk({ pdfium, det: new Detector(new Nlp(b.model), b.lists), jpeg: draw, ocr: b.ocr ? askOcr : undefined }); return }
+  if ('read' in x) { const r = reading.get(x.read)!; reading.delete(x.read); if (x.lines) r.ok(x.lines); else r.bad(new Error(x.err)); return }
+  try { tell({ done: await doJob(desk!, x.job, x.key, x.data, x.a, x.once) }) } catch (e) { tell({ fail: e instanceof Error ? e.message : String(e) }) }
+}
+
+const draw = typeof OffscreenCanvas === 'undefined' ? undefined : jpeg
 let batch: Batch | null = null, files: Result['files'] = [], report = ''
 const api: Record<string, (...a: never[]) => unknown> = {
   async start(base: string, lists: Lists) {
-    const jobs = readers(navigator.hardwareConcurrency || 2, (navigator as { deviceMemory?: number }).deviceMemory ?? 4)
+    const jobs = threads()
     root = base
-    const ocr = `${base}ocr-${OCR}`
-    batch = new Batch({
-      nlp: new Nlp(await load(base + 'model/pl-md-3.8.0.bin')), pdfium, jpeg: typeof OffscreenCanvas === 'undefined' ? undefined : jpeg, lists, ocrJobs: jobs,
-      ocr: makeOcr({ workerPath: ocr + '/worker.min.js', corePath: ocr, langPath: ocr }, jobs), progress: (msg, done, total) => post({ msg, done, total }),
-    })
+    const at = `${base}ocr-${OCR}`, ocr = makeOcr({ workerPath: at + '/worker.min.js', corePath: at, langPath: at }, jobs)
+    const [model, wasm] = await Promise.all([load(base + 'model/pl-md-3.8.0.bin'), engine()])
+    const crew = typeof Worker === 'undefined' ? undefined : new Team(jobs, () => new Worker(self.location.href, { type: 'module' }), { wasm, model, lists, ocr: true } satisfies Boot, ocr)
+    batch = new Batch({ nlp: new Nlp(model), pdfium, jpeg: draw, lists, ocr, crew, progress: (msg, done, total) => post({ msg, done, total }) })
   },
   /** Liczba stron i skanów, zanim ruszy analiza. */
   async peek(base: string, file: File): Promise<Peek> { root = base; const p = new Pdf(await pdfium(), await file.arrayBuffer()); try { return peek(p) } finally { p.close() } },
@@ -49,7 +65,8 @@ const api: Record<string, (...a: never[]) => unknown> = {
   },
 }
 let queue = Promise.resolve() // zadania wykonujemy po kolei, żeby zapis nie mieszał się ze zmianami
-self.addEventListener('message', (e: MessageEvent<Req>) => {
+self.addEventListener('message', (e: MessageEvent<Req | ToHand>) => {
+  if (!('m' in e.data)) return void help(e.data)
   const { id, m, a } = e.data
   if (m === 'interrupt') { batch?.interrupt(a[0] as boolean); return } // przerwanie nie czeka w kolejce, bo kolejka stoi za zadaniem, które przerywamy
   queue = queue.then(async () => {
