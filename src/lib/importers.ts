@@ -47,7 +47,8 @@ export function toNumber(v: Cell | undefined): number | null {
 export const toText = (v: Cell | undefined): string => (v === null || v === undefined ? '' : v instanceof Date ? toDate(v) ?? '' : String(v).trim())
 
 export interface FieldDef { key: string; label: string; words: string[]; required?: boolean }
-const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/\s+/g, ' ').trim()
+/** Małe litery, bez polskich znaków i podwójnych odstępów: do porównywania. */
+export const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/\s+/g, ' ').trim()
 /** Znajduje wiersz nagłówka i zgaduje, która kolumna jest czym. */
 export function guessColumns(rows: Cell[][], fields: FieldDef[]): { header: number; map: Record<string, number> } {
   let best = { header: 0, map: {} as Record<string, number>, hits: -1 }

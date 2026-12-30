@@ -29,3 +29,5 @@ export const PROJECT_STATUS = { przygotowanie: 'Przygotowanie', w_realizacji: 'W
 export const BRANCHES = ['Ogólnobudowlana', 'Architektura', 'Konstrukcja', 'Żelbet', 'Stal', 'Prefabrykaty', 'Dach', 'Elewacja', 'Posadzki', 'Roboty ziemne', 'Drogi i place', 'Instalacje sanitarne', 'Wentylacja i klimatyzacja', 'Tryskacze', 'Instalacje elektryczne', 'Teletechnika', 'Technologia', 'Inne']
 export const DOC_CATEGORIES = ['Umowa', 'Specyfikacja', 'Opis techniczny', 'Decyzje i pozwolenia', 'Badania i opinie', 'Karty materiałowe', 'Protokoły', 'Korespondencja', 'Inne']
 export const AI_KINDS = { ustalenia: 'Opracuj ustalenia', umowy_pliki: 'Wpisz umowy z plików', kontrahenci: 'Wpisz kontrahentów z plików', zakres: 'Przygotuj tabelę zakresu', umowa: 'Przygotuj umowę', rewizja: 'Porównaj rewizje', ryzyka: 'Znajdź ryzyka', inne: 'Inne zadanie' } as const
+/** Uwaga, po której poznajemy fikcyjne firmy i projekt przykładowy. */
+export const DEMO_MARK = 'Dane przykładowe TEK-KK'

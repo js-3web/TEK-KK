@@ -246,6 +246,22 @@ export function saveMany<T extends TableName>(table: T, rows: (Partial<Tables[T]
   changed(table)
   for (let i = 0; i < rows.length; i += 200) void enqueue({ type: 'saveMany', table, rowId: '', rows: rows.slice(i, i + 200) as Row[] })
 }
+/** Pobiera jedną tabelę od nowa: przed zapisem, który musi trafić w aktualne dane. */
+export async function refreshTable(table: TableName) {
+  try { await fetchTable(table) } catch (e) { throw new Error(isNetwork(e) ? 'Brak połączenia z serwerem. Spróbuj, gdy wróci internet' : polish(e as { message?: string })) }
+}
+/** Czy na wysłanie czekają jeszcze zmiany w tej tabeli. */
+export const hasPending = (table: TableName) => outbox.some((o) => o.table === table && !o.error)
+/**
+ * Zapis wszystkich wierszy jednym poleceniem i od razu na serwer, z pominięciem kolejki.
+ * Jedno polecenie to w bazie jedna transakcja: gdy choć jeden wiersz jest zły, nie zapisze się żaden.
+ * Każdy wiersz musi mieć te same pola, bo brakujące baza zastąpiłaby wartością domyślną.
+ */
+export async function saveAllNow<T extends TableName>(table: T, rows: (Partial<Tables[T]> & { id: string })[]) {
+  const { error, status } = await supabase.from(table).upsert(rows as Row[], { onConflict: 'id', defaultToNull: false })
+  if (error) throw new Error(isNetwork({ ...error, status }) ? 'Połączenie zerwało się i nie wiem, czy zapis doszedł. Zatwierdź jeszcze raz: sprawdzę to i niczego nie zdubluję' : `Nic nie zapisano. ${polish(error)}`)
+  await fetchTable(table).catch(() => {}) // zapis już jest na serwerze, w razie czego odświeży go synchronizacja
+}
 export function removeMany(table: TableName, ids: string[]) {
   for (const id of ids) data[table].delete(id)
   changed(table)
