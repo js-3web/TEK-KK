@@ -297,6 +297,21 @@ describe('logowania, blokada konta, Claude', () => {
     expect((await c.admin.from('contracts').update({ confirmed: true }).eq('id', k)).error).toBeNull()
     expect(await keys()).not.toContain('ai_umowy'); expect((await keys()).some((x) => x.startsWith('ponad_umowe') && x.includes(k))).toBe(true)
   })
+  test('import firm zapisuje się w całości albo wcale i tylko z prawem edycji umów', async () => {
+    const nip = null, more = { address: null, note: null }
+    const old = sql(`insert into companies(name, nip, source, confirmed, created_by) values ('Stara', '5555555555', 'ai', false, '${id.admin}') returning id`).split('\n')[0]
+    const save = (who: Who, rows: object[]) => c[who].from('companies').upsert(rows, { onConflict: 'id', defaultToNull: false }) // jak saveAllNow w src/lib/store.ts
+    const a = randomUUID(), b = randomUUID(), names = () => sql(`select string_agg(name, ',' order by name) from companies where id in ('${old}','${a}','${b}')`)
+    expect((await save('admin', [{ id: a, name: 'Nowa A', nip, ...more }, { id: old, name: 'Zmieniona', nip, ...more }, { id: b, name: null, nip, ...more }])).error).toBeTruthy()
+    expect(names()).toBe('Stara')
+    for (const who of ['prezes', 'kb', 'obcy'] as const) expect((await save(who, [{ id: a, name: 'Nowa A', nip, ...more }])).error, who).toBeTruthy()
+    expect((await save('prezes', [{ id: old, name: 'Zmieniona', nip, ...more }])).error).toBeTruthy(); expect(names()).toBe('Stara')
+    const good = [{ id: a, name: 'Nowa A', nip: '2222222222', ...more }, { id: old, name: 'Zmieniona', nip: '5555555555', ...more }]
+    expect((await save('admin', good)).error).toBeNull(); expect((await save('admin', good)).error).toBeNull() // powtórka niczego nie dubluje
+    expect(names()).toBe('Nowa A,Zmieniona')
+    // nowa firma jest zatwierdzona, a wpis od Claude dalej czeka na sprawdzenie
+    expect(sql(`select string_agg(source || confirmed || (created_by = '${id.admin}'), ',' order by name) from companies where id in ('${old}','${a}')`)).toBe('reczne' + 'truetrue,ai' + 'falsetrue')
+  })
   test('przepustka do pliku działa raz i nie zastąpi innego trybu', async () => {
     const path = `${P}/dokumenty/${randomUUID()}/ai.txt`
     const w = sql(`select private.ai_grant('${path}','write')`)

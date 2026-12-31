@@ -33,10 +33,26 @@ Kiedy dodajesz uwagę, strona zapisuje ją najpierw na Twoim urządzeniu (dlateg
 - **Zestawienia faktur**: Faktury, przyciski „Excel” i „PDF”. Plik zawiera to, co widać na liście po ustawieniu filtrów (`src/lib/statements.ts`).
 - **Rozliczenie podwykonawców**: Faktury, zakładka „Podwykonawcy”. Umowa z aneksami, faktury po kolei, ile zostało w zł i w % (`src/lib/settle.ts`).
 - **Umowy, firmy i ustalenia z plików**: przycisk „Z plików przez Claude” albo pliki wrzucone prosto do rozmowy z Claude. Wpisy czekają na zatwierdzenie.
+- **Eksport i import firm**: Umowy i zlecenia, zakładka „Kontrahenci”. Plik ma układ, którego używa program JS-Gwarancje, więc listę przeniesiesz w obie strony. Opis niżej.
 - **Anonimizator**: ukrywa dane w PDF, skanach, Wordzie, mailach i rysunkach DXF, zanim trafią do aplikacji i do Claude. Opis niżej.
 - **Rozmowy**: komunikator projektu. „Ogólna” jest dla wszystkich z dostępem do modułu, „Nowa rozmowa” dla wybranych osób. Pod plusem są zdjęcia (zmniejszają się same), pliki, notatki i odnośniki do rysunków, spraw czy umów. Kto nie ma dostępu do elementu, zobaczy tylko, że jest tam odnośnik. Z wiadomości zrobisz sprawę lub ustalenie (menu z trzema kropkami).
 - **Powiadomienia**: kliknij swoje nazwisko w menu, „Włącz na tym urządzeniu”, potem „Wyślij próbne”. Robi się to osobno na każdym telefonie i komputerze. Na iPhonie najpierw dodaj aplikację do ekranu początkowego (iOS 16.4 lub nowszy).
 - **AI**: Asystent AI, Nowe zadanie, potem „Kopiuj polecenie dla Claude” i wklejenie go w projekcie Claude, w którym prowadzone są kontrakty (nie w projekcie budowy aplikacji). Budowa kolejki: [docs/CLAUDE_KOLEJKA.md](docs/CLAUDE_KOLEJKA.md).
+
+## Lista firm w pliku
+
+**Format.** CSV to zwykły tekst: jedna firma w wierszu, pola oddzielone średnikiem. Kolumny: Nazwa, NIP, Adres, Reprezentant, Osoba kontaktowa, E-mail, Telefon, Branża, Uwagi. Import czyta też Excel (.xlsx) z tymi samymi nagłówkami i JSON `{"companies": [...]}` z nazwami pól z tabeli `companies`. Dodatkowe kolumny pomija i wymienia w podglądzie.
+
+**Eksport.** Zaznaczone są podwykonawcy. Inwestor, firmy przykładowe, niezatwierdzone wpisy Claude i firmy z błędnym NIP są odznaczone, z podanym powodem.
+
+**Import** (tylko administrator) działa w dwóch krokach. Najpierw powstaje podgląd, a do bazy trafia tylko to, co zatwierdzisz:
+
+- NIP jest kluczem, bo nazwę każdy pisze inaczej. Program sprawdza cyfrę kontrolną. Błędny NIP nie przechodzi.
+- Gdy NIP brakuje w pliku albo w aplikacji, firma jest szukana po nazwie, z ostrzeżeniem. Dwa różne NIP-y to dwie firmy.
+- Puste pole w pliku niczego nie kasuje. Puste pole w aplikacji zostanie uzupełnione. Przy różnicy zostaje to, co jest w aplikacji, chyba że zaznaczysz wartość z pliku.
+- Zapis udaje się w całości albo wcale. Wszystkie firmy idą do bazy jednym poleceniem, a baza traktuje je jak jedną *transakcję*: jak przelew, który nie może zatrzymać się w połowie. Dlatego import wymaga internetu i nie czeka w kolejce jak inne zmiany.
+
+Kod: `src/lib/firms.ts` (odczyt, dopasowanie, plan zmian), `src/ui/firms.tsx` (okna), `saveAllNow` w `src/lib/store.ts` (zapis).
 
 ## Anonimizator
 
@@ -105,7 +121,7 @@ Klucz do podpisywania powiadomień funkcja tworzy sama przy pierwszym użyciu i 
 ```bash
 npm install
 npm run dev            # praca na komputerze
-npm test               # rachunki, faktury KSeF, DXF, harmonogram, anonimizator
+npm test               # rachunki, faktury KSeF, DXF, harmonogram, lista firm, anonimizator
 npm run build          # wersja do publikacji w folderze dist
 npx supabase start     # lokalna kopia serwera (wymaga Dockera)
 npm run test:serwer    # testy uprawnień, wyłącznie na lokalnej kopii

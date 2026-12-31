@@ -2,12 +2,12 @@
 // przykład zawsze pokazuje „żywe” alerty.
 import { addDays, today } from './dates'
 import { ext, mimeOf, storeFile, storeText } from './files'
+import { DEMO_MARK as MARK } from './labels'
 import { getRows, insert, removeMany, saveMany, update } from './store'
 import { supabase } from './supabase'
 import { BUCKET } from './config'
 import type { Company, Issue, PlanRow, Profile, ScopeItem, Task, TaskLink } from './types'
 
-const MARK = 'Dane przykładowe TEK-KK'
 const nid = () => crypto.randomUUID()
 export async function createDemo(me: Profile, say: (s: string) => void): Promise<string> {
   const t = today(), d = (n: number) => addDays(t, n)

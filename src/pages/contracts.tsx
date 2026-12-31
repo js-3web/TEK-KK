@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Download, FileSignature, FileUp, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Download, FileSignature, FileUp, Plus, Sparkles, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { exportCsv } from '../lib/csv'
 import { diffDays, fmt, fmtRange, money, today } from '../lib/dates'
@@ -12,6 +12,7 @@ import type { Company, Contract, ContractStatus, ContractTemplate, PlanRow } fro
 import { ContractSettlementTab } from './settlement'
 import { AiJobForm } from '../ui/aijob'
 import { addAttachments, Attachments } from '../ui/files'
+import { FirmExport, FirmImport } from '../ui/firms'
 import { Area, Badge, BranchList, confirmAsk, DateIn, Drop, Empty, F, FormModal, go, hits, Modal, Num, plural, Sel, Tabs, toast, Txt, useForm, useRoute, useStored, type Tone } from '../ui/ui'
 
 export const CONTRACT_TONE: Record<ContractStatus, Tone> = { do_przygotowania: 'org', w_przygotowaniu: 'info', wyslana: 'warn', podpisana: 'ok', zakonczona: '', rozwiazana: '' }
@@ -254,14 +255,15 @@ function CompanyForm({ company, onClose, onSaved }: { company?: Company; onClose
   )
 }
 function Companies() {
-  const list = useRows('companies'), contracts = useRows('contracts'), edit = useAnyLevel('umowy') === 2
-  const [text, setText] = useState(''), [open, setOpen] = useState<Company | 'new' | null>(null)
+  const list = useRows('companies'), contracts = useRows('contracts'), edit = useAnyLevel('umowy') === 2, me = useMe()
+  const [text, setText] = useState(''), [open, setOpen] = useState<Company | 'new' | null>(null), [file, setFile] = useState<'eksport' | 'import' | null>(null)
   const rows = useMemo(() => list.filter((c) => !text || hits(text, c.name, c.nip, c.branch, c.contact_person)).sort((a, b) => Number(a.confirmed !== false) - Number(b.confirmed !== false) || a.name.localeCompare(b.name, 'pl')), [list, text]), fresh = list.filter((c) => c.confirmed === false)
   return <>
-    <div className="filters"><input type="search" placeholder="Nazwa, NIP, branża" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} /><span className="grow" />{edit && <button className="btn pri" onClick={() => setOpen('new')}><Plus />Kontrahent</button>}</div>
+    <div className="filters"><input type="search" placeholder="Nazwa, NIP, branża" aria-label="Szukaj" value={text} onChange={(e) => setText(e.target.value)} /><span className="grow" />{me.is_admin && <button className="btn" title="Wczytaj listę firm z pliku, z podglądem zmian" onClick={() => setFile('import')}><Upload />Import</button>}{edit && <button className="btn" title="Zapisz listę firm do pliku CSV" disabled={!list.length} onClick={() => setFile('eksport')}><Download />Eksport</button>}{edit && <button className="btn pri" onClick={() => setOpen('new')}><Plus />Kontrahent</button>}</div>
     {fresh.length > 0 && edit && <div className="note warn row wrap" style={{ marginBottom: 12 }}><span className="grow">Claude dodał {plural(fresh.length, 'firmę', 'firmy', 'firm')} z plików. Sprawdź dane na początku listy.</span><button className="btn sm" onClick={async () => { if (await confirmAsk(`Zatwierdzić ${plural(fresh.length, 'firmę', 'firmy', 'firm')}?`, fresh.map((c) => c.name).join(', '), 'Zatwierdź')) fresh.forEach((c) => update('companies', c.id, { confirmed: true })) }}><CheckCircle2 />Zatwierdź wszystkie</button></div>}
     <div className="card">{rows.map((c) => <button key={c.id} className="li" onClick={() => edit && setOpen(c)}><span className="grow"><span className="t">{c.name}</span><span className="s">{[c.branch, c.nip && `NIP ${c.nip}`, c.contact_person, c.phone].filter(Boolean).join(', ')}</span></span>{c.confirmed === false && <Badge tone="warn" icon={Sparkles}>Do sprawdzenia</Badge>}{!c.nip && <Badge tone="warn" icon={AlertTriangle}>Brak NIP</Badge>}<span className="small muted nowrap">{plural(contracts.filter((k) => k.company_id === c.id).length, 'umowa', 'umowy', 'umów')}</span></button>)}{!rows.length && <Empty title="Brak kontrahentów" />}</div>
     {open && <CompanyForm company={open === 'new' ? undefined : open} onClose={() => setOpen(null)} />}
+    {file === 'eksport' && <FirmExport onClose={() => setFile(null)} />}{file === 'import' && <FirmImport onClose={() => setFile(null)} />}
   </>
 }
 
